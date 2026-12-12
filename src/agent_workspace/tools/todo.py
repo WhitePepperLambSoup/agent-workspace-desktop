@@ -9,71 +9,78 @@ from agent_workspace.core.models import Capability, TodoItem, TodoStatus, ToolSp
 
 from .base import ToolArgumentError, json_result, require_string
 
+# Words a model uses for a status besides the three it is shown.
+_STATUS_ALIASES = {
+    "done": TodoStatus.COMPLETED,
+    "complete": TodoStatus.COMPLETED,
+    "finished": TodoStatus.COMPLETED,
+    "in-progress": TodoStatus.IN_PROGRESS,
+    "doing": TodoStatus.IN_PROGRESS,
+    "started": TodoStatus.IN_PROGRESS,
+    "todo": TodoStatus.PENDING,
+    "not_started": TodoStatus.PENDING,
+}
+_ID_ACTIONS = ("update", "complete", "delete")
+
+
+def _action_is(action: str) -> dict[str, Any]:
+    return {"properties": {"action": {"const": action}}, "required": ["action"]}
+
 
 class TodoTool:
+    # What is accepted is wider than what is advertised (provider_input_schema): models send null
+    # for a field they leave out, todo_id (the name add's result uses) for id, and "done" for
+    # completed. An update with only id and status was refused as "not valid under any of the
+    # given schemas" by the earlier oneOf, which named neither the field nor the fix.
     _SPEC = ToolSpec(
         name="todo",
         description=(
             "Manage durable Todo items for the current session. Actions: list; add requires "
             "content (optional zero-based position; a new item always starts pending); update "
-            "requires id and at least one of content, status (pending, in_progress, completed), "
-            "or position; complete and delete require id."
+            "requires id (the todo_id add returned) and at least one of content, status "
+            "(pending, in_progress, completed), or position; complete and delete require id."
         ),
         input_schema={
-            "oneOf": [
-                {
-                    "type": "object",
-                    "properties": {"action": {"const": "list"}},
-                    "required": ["action"],
-                    "additionalProperties": False,
+            "type": "object",
+            "properties": {
+                "action": {"enum": ["list", "add", "update", "complete", "delete"]},
+                "id": {"type": ["string", "null"]},
+                "todo_id": {"type": ["string", "null"]},
+                "content": {"type": ["string", "null"], "maxLength": 10000},
+                "status": {
+                    "enum": [
+                        *(status.value for status in TodoStatus),
+                        *_STATUS_ALIASES,
+                        None,
+                    ]
                 },
+                "position": {"type": ["integer", "null"], "minimum": 0},
+            },
+            "required": ["action"],
+            "additionalProperties": False,
+            "allOf": [
                 {
-                    "type": "object",
-                    "properties": {
-                        "action": {"const": "add"},
-                        "content": {"type": "string", "minLength": 1, "maxLength": 10000},
-                        "position": {"type": "integer", "minimum": 0},
-                        "status": {"const": TodoStatus.PENDING.value},
+                    "if": _action_is("add"),
+                    "then": {
+                        "required": ["content"],
+                        "properties": {"content": {"type": "string", "minLength": 1}},
                     },
-                    "required": ["action", "content"],
-                    "additionalProperties": False,
                 },
-                {
-                    "type": "object",
-                    "properties": {
-                        "action": {"const": "update"},
-                        "id": {"type": "string", "minLength": 1},
-                        "content": {"type": "string", "minLength": 1, "maxLength": 10000},
-                        "status": {"enum": [status.value for status in TodoStatus]},
-                        "position": {"type": "integer", "minimum": 0},
-                    },
-                    "required": ["action", "id"],
-                    "anyOf": [
-                        {"required": ["content"]},
-                        {"required": ["status"]},
-                        {"required": ["position"]},
-                    ],
-                    "additionalProperties": False,
-                },
-                {
-                    "type": "object",
-                    "properties": {
-                        "action": {"const": "complete"},
-                        "id": {"type": "string", "minLength": 1},
-                    },
-                    "required": ["action", "id"],
-                    "additionalProperties": False,
-                },
-                {
-                    "type": "object",
-                    "properties": {
-                        "action": {"const": "delete"},
-                        "id": {"type": "string", "minLength": 1},
-                    },
-                    "required": ["action", "id"],
-                    "additionalProperties": False,
-                },
-            ]
+                *(
+                    {
+                        # id, unless todo_id stands in for it (an error that names the field).
+                        "if": _action_is(action),
+                        "then": {
+                            "if": {"not": {"required": ["todo_id"]}},
+                            "then": {
+                                "required": ["id"],
+                                "properties": {"id": {"type": "string", "minLength": 1}},
+                            },
+                        },
+                    }
+                    for action in _ID_ACTIONS
+                ),
+            ],
         },
         side_effect="session_state",
         capability=Capability.TODO,
@@ -149,6 +156,7 @@ class TodoTool:
         arguments: dict[str, Any],
         context: ToolExecutionContext,
     ) -> str:
+        arguments = _plain_arguments(arguments)
         action = require_string(arguments, "action")
         todos = self._store.list_todos(context.session_id)
         if action == "list":
@@ -186,10 +194,12 @@ class TodoTool:
         if action == "complete":
             status = TodoStatus.COMPLETED
         elif action == "update":
-            raw_status = arguments.get("status", existing.status.value)
-            if not isinstance(raw_status, str):
-                raise ToolArgumentError("'status' must be a string")
-            status = TodoStatus(raw_status)
+            if not {"content", "status", "position"} & arguments.keys():
+                raise ToolArgumentError(
+                    "update needs at least one of content, status or position; "
+                    "to finish an item use status completed"
+                )
+            status = arguments.get("status", existing.status)
         else:
             raise ToolArgumentError(f"unsupported todo action: {action}")
         content_value = arguments.get("content", existing.content)
@@ -234,6 +244,27 @@ class TodoTool:
                 correlation_id=context.correlation_id,
             )
         )
+
+
+def _plain_arguments(arguments: dict[str, Any]) -> dict[str, Any]:
+    """The arguments with null fields left out, todo_id read as id and a status alias as the
+    status it stands for."""
+    plain = {key: value for key, value in arguments.items() if value is not None}
+    todo_id = plain.pop("todo_id", None)
+    if "id" not in plain and todo_id is not None:
+        plain["id"] = todo_id
+    raw_status = plain.get("status")
+    if isinstance(raw_status, str):
+        try:
+            plain["status"] = TodoStatus(raw_status)
+        except ValueError:
+            alias = _STATUS_ALIASES.get(raw_status)
+            if alias is None:
+                raise ToolArgumentError(
+                    "'status' is one of pending, in_progress, completed"
+                ) from None
+            plain["status"] = alias
+    return plain
 
 
 def _todo_data(todo: TodoItem) -> dict[str, object]:

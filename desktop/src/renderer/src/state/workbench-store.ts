@@ -11,15 +11,21 @@ import {
   numberValue,
   objectValue,
   presentationsFromPayload,
+  reasoningRowId,
+  replyTotal,
   roleValue,
   searchHits,
+  snapshotNeedOfCut,
+  streamedWhole,
   stringValue,
+  type SnapshotNeed,
 } from './projection-parsers'
 import { mergeTurnInputTimeline, turnInputTimelineFromSnapshot } from './turn-inputs'
+import { MESSAGE_DISPLAY_CHARS } from '../markdown/source'
 
 import type { BackgroundJobSummary, DeviceNotice, OperationalEventView, OrchestrationView, SessionRuntimeProjection, TerminalView, TimelineItem, TurnOutcome, WorkbenchState } from './workbench-types'
 import { DEVICE_NOTICES_KEPT, withSubagent } from './workbench-types'
-import { approvalsFromPayload, checkResultsFrom, clearEventReplay, mergeDirectorySessions, orchestrationFromPayload, queueTasksFromPayload, recentWorkspacesFromPayload, rememberCurrentWorkspace, runtimeFromPayload, sessionRuntimesFromPayload, subagentsFromPayload, terminalFromPayload, workspaceGroupsFromPayload, workspacePathKey } from './workbench-payloads'
+import { approvalsFromPayload, approvalsOnOpening, checkResultsFrom, clearEventReplay, mergeDirectorySessions, orchestrationFromPayload, queueTasksFromPayload, recentWorkspacesFromPayload, rememberCurrentWorkspace, runtimeFromPayload, sessionRuntimesFromPayload, subagentsFromPayload, terminalFromPayload, workspaceGroupsFromPayload, workspacePathKey } from './workbench-payloads'
 
 // The store's types, payload parsers and selectors live beside it; importers keep this path.
 export * from './workbench-types'
@@ -28,6 +34,8 @@ export * from './workbench-selectors'
 
 interface StoreOptions {
   requestResync?: () => void
+  /** A long reply of the open conversation of which the timeline holds `held` units of `total`. */
+  requestReplyRest?: (sessionId: string, eventId: string, held: number, total: number) => void
   maxBufferedCount?: number
   maxBufferedBytes?: number
   maxBufferedDistance?: number
@@ -105,6 +113,8 @@ export function createWorkbenchStore(options: StoreOptions = {}) {
     id: string; correlationId: string | undefined; sessionId: string | null; epoch: string | null; completed: boolean
   } | null = null
   let resyncIssued = false
+  // The conversation whose rows were cut for display: read again when its turn is over.
+  let snapshotOwedFor: string | null = null
   let pendingCommands = 0
   let bufferedBytes = 0
   const buffered = new Map<string, EventEnvelope | ResponseEnvelope>()
@@ -180,6 +190,18 @@ export function createWorkbenchStore(options: StoreOptions = {}) {
   const cancelGapCheck = (): void => {
     if (gapCheckTimer !== null) clearTimeout(gapCheckTimer)
     gapCheckTimer = null
+  }
+
+  /** Asks for what a snapshot left out of long replies, as far as a message shows. */
+  const askForRestOfReplies = (): void => {
+    const sessionId = stringValue(state.selectedSession?.id)
+    if (!sessionId) return
+    for (const item of state.timeline) {
+      const total = replyTotal(item)
+      if (total !== undefined && item.text.length < Math.min(total, MESSAGE_DISPLAY_CHARS)) {
+        options.requestReplyRest?.(sessionId, item.id, item.text.length, total)
+      }
+    }
   }
 
   const freeze = (): void => {
@@ -334,7 +356,9 @@ export function createWorkbenchStore(options: StoreOptions = {}) {
     deferredHistoryPages.clear()
     clearBuffered()
     resyncIssued = false
+    snapshotOwedFor = null
     publish()
+    askForRestOfReplies()
     for (const item of handoff) {
       if (item.sequence !== state.runtime.sequence + 1) {
         freeze()
@@ -366,6 +390,7 @@ export function createWorkbenchStore(options: StoreOptions = {}) {
         cutoff: Math.max(state.history.cutoff, incomingHistory.cutoff),
       },
     }
+    askForRestOfReplies()
     return true
   }
 
@@ -465,7 +490,7 @@ export function createWorkbenchStore(options: StoreOptions = {}) {
           selectedSession: session,
           timeline: turnInputTimelineFromSnapshot(response.payload.timeline),
           history: historyFromPayload(response.payload.history),
-          approvals: approvalsFromPayload(response.payload.approvals),
+          approvals: approvalsOnOpening(state.approvals, id, response.payload.approvals),
           tools: {},
           operational: {
             ...(sessionChanged ? clearEventReplay(state.operational) : state.operational),
@@ -479,6 +504,7 @@ export function createWorkbenchStore(options: StoreOptions = {}) {
             logs: [],
           },
         }
+        askForRestOfReplies()
       }
     } else if (response.type === 'session.history.result' && responseBelongsToSelection) {
       projectHistoryPage(response)
@@ -501,7 +527,7 @@ export function createWorkbenchStore(options: StoreOptions = {}) {
           selectedSession: session,
           timeline: [],
           history: { hasMore: false, nextCursor: null, cutoff: 0 },
-          approvals: approvalsFromPayload(response.payload.approvals),
+          approvals: approvalsOnOpening(state.approvals, id, response.payload.approvals),
           tools: {},
           operational: {
             ...(sessionChanged ? clearEventReplay(state.operational) : state.operational),
@@ -748,17 +774,10 @@ export function createWorkbenchStore(options: StoreOptions = {}) {
     }
 
     projectSessionRuntimeEvent(event)
-    if (payload.displayTruncated === true && !resyncIssued) {
-      resyncIssued = true
-      state = {
-        ...state,
-        runtime: belongsToRuntime ? {
-          ...state.runtime,
-          streamRecovery: { status: 'recovering', attempt: 0, maxAttempts: 0 },
-        } : state.runtime,
-      }
-      options.requestResync?.()
-    }
+    // Another conversation's rows are not on screen: opening it reads them from the store.
+    let snapshotNeed: SnapshotNeed = payload.displayTruncated === true && belongsToSelection
+      ? snapshotNeedOfCut(event.type, payload)
+      : 'none'
     if (belongsToSelection) {
       const text = (
         stringValue(payload.message) ?? stringValue(payload.reason) ??
@@ -969,6 +988,15 @@ export function createWorkbenchStore(options: StoreOptions = {}) {
       rememberForegroundRuntime()
     }
 
+    if (belongsToSelection && TURN_ENDINGS[event.type] !== undefined) {
+      // A turn stopped or failed in the middle of a reply has no message to close its rows.
+      const turnId = stringValue(payload.turnId) ?? stringValue(payload.correlationId)
+      state.timeline = state.timeline.map((item) => {
+        const itemCorrelation = item.correlationId ?? stringValue(item.data.correlationId) ?? stringValue(item.data.turnId)
+        return item.open && isModelStream(item) && (!turnId || itemCorrelation === turnId) ? { ...item, open: false } : item
+      })
+    }
+
     if (event.type === 'session.created') {
       const id = stringValue(payload.sessionId)
       if (id) {
@@ -984,7 +1012,7 @@ export function createWorkbenchStore(options: StoreOptions = {}) {
           state.selectedSession = session
           state.timeline = []
           state.history = { hasMore: false, nextCursor: null, cutoff: 0 }
-          state.approvals = {}
+          state.approvals = approvalsOnOpening(state.approvals, id)
           state.tools = {}
           state.operational = {
             ...(sessionChanged ? clearEventReplay(state.operational) : state.operational),
@@ -1147,9 +1175,10 @@ export function createWorkbenchStore(options: StoreOptions = {}) {
         `wire-request-${state.runtime.epoch}-${event.sequence}`
       const streamId = `stream-${modelRequestId}-${stream}-${recoveryAttempt}`
       const streamData = { ...payload, modelRequestId }
+      // A snapshot shows every row closed, also a reply that goes on. Its next delta belongs in that
+      // row: a second row with the same id splits the reply and breaks the list keyed by it.
       const existingIndex = state.timeline.findIndex(
         (item) =>
-          item.open &&
           item.stream === stream &&
           item.type === event.type &&
           modelRequestIdFromData(item.data) === modelRequestId &&
@@ -1158,7 +1187,7 @@ export function createWorkbenchStore(options: StoreOptions = {}) {
       if (existingIndex >= 0) {
         const existing = state.timeline[existingIndex]!
         const incomingDomainSequence = numberValue(payload.domainSequence)
-        const existingDomainSequence = numberValue(existing.data.domainSequence)
+        const existingDomainSequence = existing.streamChunks?.at(-1)?.sequence ?? numberValue(existing.data.domainSequence)
         const duplicateDomainSequence = incomingDomainSequence !== undefined &&
           existingDomainSequence !== undefined &&
           incomingDomainSequence <= existingDomainSequence
@@ -1170,6 +1199,7 @@ export function createWorkbenchStore(options: StoreOptions = {}) {
             {
               ...existing,
               text: existing.text + text,
+              open: true,
               domainSequence: incomingDomainSequence ?? existing.domainSequence,
               streamChunks: incomingDomainSequence !== undefined && existing.streamChunks
                 ? [...existing.streamChunks, { sequence: incomingDomainSequence, text }]
@@ -1245,10 +1275,19 @@ export function createWorkbenchStore(options: StoreOptions = {}) {
       const modelRequestId = role === 'assistant' ? explicitRequestId ?? currentRequest ??
         (latestStream ? modelRequestIdFromData(latestStream.data) : undefined) : undefined
       const canonicalData = modelRequestId ? { ...payload, modelRequestId } : payload
+      const cutAnswer = payload.displayTruncated === true && role === 'assistant'
+      const keptText = stringValue(payload.text) ?? stringValue(payload.content)
+      const keptReasoning = stringValue(payload.reasoning)
+      const wholeText = cutAnswer && keptText ? streamedWhole(state.timeline, modelRequestId, 'text', keptText) : null
+      const wholeReasoning = cutAnswer && keptReasoning ? streamedWhole(state.timeline, modelRequestId, 'reasoning', keptReasoning) : null
+      // What the display cut had already arrived as a stream: the row stays whole without a resync.
+      if (cutAnswer && keptText !== null && (!keptText || wholeText !== null) && (!keptReasoning || wholeReasoning !== null)) {
+        snapshotNeed = 'turn-end'
+      }
       const canonical: TimelineItem = {
         id: canonicalId,
         type: event.type,
-        text: stringValue(payload.text) ?? stringValue(payload.content) ?? '',
+        text: wholeText ?? keptText ?? '',
         stream: stringValue(payload.kind) ?? 'text',
         open: false,
         domainSequence: numberValue(payload.domainSequence),
@@ -1264,12 +1303,12 @@ export function createWorkbenchStore(options: StoreOptions = {}) {
             )
           : state.timeline
       if (currentModelRequest && currentModelRequest.id === modelRequestId) currentModelRequest.completed = true
-      const reasoningText = stringValue(payload.reasoning)
+      const reasoningText = wholeReasoning ?? keptReasoning
       state.timeline = mergeTurnInputTimeline(withoutDeltas, [
         ...(reasoningText
           ? [
               {
-                id: `${canonicalId}-reasoning`,
+                id: reasoningRowId(canonicalId),
                 type: 'message.created',
                 text: reasoningText,
                 stream: 'reasoning',
@@ -1287,9 +1326,10 @@ export function createWorkbenchStore(options: StoreOptions = {}) {
 
     if (belongsToSelection && (event.type === 'turn.failed' || event.type === 'session.forked' ||
       event.type === 'content.untrusted' ||
-      event.type === 'turn.files.changed' || event.type === 'turn.files.undone')) {
-      // Why a turn stopped, where a fork came from, outside content that talked to the agent and the
-      // files a turn changed are shown in the conversation.
+      event.type === 'turn.files.changed' || event.type === 'turn.files.undone' ||
+      (event.type === 'turn.completed' && payload.budgetExhausted === true))) {
+      // Why a turn stopped, where a fork came from, outside content that talked to the agent, the
+      // files a turn changed and a reply that used up the turn's budget are shown in the conversation.
       state.timeline = mergeTimeline(state.timeline, [{
         id: stringValue(payload.eventId) ?? `wire-${event.sequence}`,
         type: event.type,
@@ -1304,7 +1344,10 @@ export function createWorkbenchStore(options: StoreOptions = {}) {
 
     if (event.type === 'approval.requested') {
       const requestId = stringValue(payload.requestId)
-      if (requestId) {
+      const known = requestId ? state.approvals[requestId] : undefined
+      // An expert's question comes twice: under the conversation it works for, naming the expert,
+      // where it is answered, and under the expert's own session, which must not take it away.
+      if (requestId && (!known || known.sessionId === event.sessionId || stringValue(payload.subagent))) {
         state.approvals = {
           ...state.approvals,
           [requestId]: { ...payload, sessionId: event.sessionId },
@@ -1414,6 +1457,17 @@ export function createWorkbenchStore(options: StoreOptions = {}) {
           ? state.timeline.map((item) => item.id === toolItem.id ? toolItem : item)
           : mergeTimeline(state.timeline, [toolItem])
       }
+    }
+
+    if (snapshotNeed === 'turn-end') snapshotOwedFor = event.sessionId
+    const turnOver = snapshotOwedFor !== null && event.sessionId === snapshotOwedFor && TURN_ENDINGS[event.type] !== undefined
+    if (turnOver) snapshotOwedFor = null
+    if ((snapshotNeed === 'now' || (turnOver && belongsToSelection)) && !resyncIssued) {
+      resyncIssued = true
+      if (snapshotNeed === 'now' && belongsToRuntime) {
+        state.runtime = { ...state.runtime, streamRecovery: { status: 'recovering', attempt: 0, maxAttempts: 0 } }
+      }
+      options.requestResync?.()
     }
     publish()
   }
@@ -1608,6 +1662,23 @@ export function createWorkbenchStore(options: StoreOptions = {}) {
         if (typeof oldest === 'string') deferredHistoryPages.delete(oldest)
       }
       deferredHistoryPages.set(response.requestId, response)
+    },
+    /** What was read of a long reply past the `held` units a history page gave its row. */
+    applyReplyRest(sessionId: string, eventId: string, held: number, rest: string): void {
+      if (sessionId !== stringValue(state.selectedSession?.id)) return
+      const row = state.timeline.find((item) => item.id === eventId)
+      if (!row) return
+      if (row.text.length < held) {
+        // A snapshot took the row back meanwhile, and this piece would not join on.
+        askForRestOfReplies()
+        return
+      }
+      if (row.text.length >= held + rest.length) return
+      state = {
+        ...state,
+        timeline: state.timeline.map((item) => item === row ? { ...item, text: row.text.slice(0, held) + rest } : item),
+      }
+      publish()
     },
     commandFailed,
     applyBootstrap,

@@ -155,7 +155,10 @@ function capabilityLabel(value: boolean | null): string {
   return value === null ? '?' : value ? '✓' : '—'
 }
 
-function providersFromResponse(response: UiResponse): { providers: ProviderProfile[]; defaultProviderId: string | null } {
+/** A hand-edited entry of config.toml that cannot be read: left out, and kept in the file. */
+interface InvalidProvider { id: string; name: string; error: string }
+
+function providersFromResponse(response: UiResponse): { providers: ProviderProfile[]; defaultProviderId: string | null; invalid: InvalidProvider[] } {
   const payload = expectProviderResponse(response, 'provider.list.result').payload
   if (
     !isRecord(payload) ||
@@ -168,9 +171,15 @@ function providersFromResponse(response: UiResponse): { providers: ProviderProfi
   if (providers.some((provider) => provider === null)) {
     throw new ProviderResponseError('provider_unexpected_response')
   }
+  const invalid = Array.isArray(payload.invalidProviders)
+    ? payload.invalidProviders.flatMap((entry: unknown) => isRecord(entry)
+      ? [{ id: String(entry.id ?? ''), name: String(entry.name ?? ''), error: String(entry.error ?? '') }]
+      : [])
+    : []
   return {
     providers: providers as ProviderProfile[],
     defaultProviderId: payload.defaultProviderId,
+    invalid,
   }
 }
 
@@ -256,6 +265,7 @@ const OPERATION_STATUS: Record<ProviderOperation, MessageKey> = {
 function ProviderRuntimeSettingsView({ state, client, confirmDelete, i18n }: ProviderRuntimeSettingsProps & { i18n: I18nValue }) {
   const { t } = i18n
   const [providers, setProviders] = useState<ProviderProfile[]>([])
+  const [invalidProviders, setInvalidProviders] = useState<InvalidProvider[]>([])
   const [draft, setDraft] = useState<ProviderDraft>({ ...EMPTY_DRAFT })
   const [selectedProviderId, setSelectedProviderId] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
@@ -274,6 +284,7 @@ function ProviderRuntimeSettingsView({ state, client, confirmDelete, i18n }: Pro
         : provider.isDefault,
     }))
     setProviders(authoritative)
+    setInvalidProviders(result.invalid)
     const selected = authoritative.find((provider) => provider.id === preferredId)
       ?? authoritative.find((provider) => provider.id === result.defaultProviderId)
       ?? authoritative[0]
@@ -601,6 +612,11 @@ function ProviderRuntimeSettingsView({ state, client, confirmDelete, i18n }: Pro
           </dl>
         </div>
       ) : null}
+      {invalidProviders.map((entry, index) => (
+        <p key={`${entry.id}-${index}`} className="provider-status provider-status-error" role="status" data-testid="provider-invalid">
+          {t('settings.provider.invalidEntry', { name: entry.name || entry.id || '?' })} <code>{entry.error}</code>
+        </p>
+      ))}
       {loading ? <p className="provider-status" role="status">{t('settings.provider.loading')}</p> : null}
       {busy ? <p className="provider-status" role="status">{t(OPERATION_STATUS[busy])}</p> : null}
       {refreshNeeded ? (

@@ -4,6 +4,8 @@ export type MessageEntry = {
   role: 'user' | 'assistant' | 'reasoning' | 'system'
   text: string
   open: boolean
+  /** How long the reply is, when `text` holds only the start of it. */
+  fullLength?: number
   resources?: readonly { id: string; url: string }[]
   /** A user message that started its turn (not one sent while the turn ran); it can be forked. */
   forkable?: boolean
@@ -32,7 +34,7 @@ export type DiffEntry = {
 export type NoticeEntry = {
   id: string
   type: 'notice'
-  kind: 'failed' | 'forked' | 'untrusted'
+  kind: 'failed' | 'forked' | 'untrusted' | 'budget'
   errorType?: string
   message?: string
   tool?: string
@@ -80,4 +82,16 @@ export interface ApprovalItem {
   // Every change of a file batch (organize_files), listed before it is approved.
   plan?: ReadonlyArray<{ action: string; path: string; to?: string }>
   planTotal?: number
+  // Why it asks: a write to a file every later conversation reads as instructions, after outside
+  // content talked to the agent.
+  note?: 'instruction_file'
+  // The variables an MCP server is started with, which its approval binds: `env` names with values
+  // and `credentials` names with credential ids (never a secret). A total above a list's length
+  // counts entries a copy of the card sent again leaves out.
+  extension?: {
+    env: ReadonlyArray<{ name: string; value: string }>
+    envTotal: number
+    credentials: ReadonlyArray<{ name: string; id: string }>
+    credentialTotal: number
+  }
 }

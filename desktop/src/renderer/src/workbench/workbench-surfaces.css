@@ -227,6 +227,14 @@
 .agent-setup-editor textarea { width: 100%; min-height: 220px; padding: 10px; color: var(--text); border: 1px solid var(--divider); border-radius: 6px; background: var(--canvas); font: 12px/1.55 var(--font-mono, ui-monospace, monospace); resize: vertical; }
 .agent-setup-editor-actions { display: flex; gap: 6px; }
 .agent-setup .route-error code { overflow-wrap: anywhere; }
+.agent-setup-list > li.agent-setup-server { flex-wrap: wrap; }
+.agent-setup-server > p, .agent-setup-credentials { flex: 1 0 100%; margin: 0; }
+.agent-setup-credentials { padding: 0; display: grid; gap: 4px; list-style: none; }
+.agent-setup-credentials > li { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.agent-setup-credentials > li > small { color: var(--text-muted); }
+.agent-setup-credential-form { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.agent-setup-credential-form input { flex: 1 1 220px; min-width: 0; height: 30px; padding: 0 8px; color: var(--text); border: 1px solid var(--divider); border-radius: 6px; background: var(--canvas); font: 12px var(--font-ui); }
+.agent-setup-credential-form small { flex: 1 0 100%; color: var(--text-muted); }
 .memory-manager > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .memory-search { display: flex; align-items: center; gap: 8px; margin: 10px 0; }
 .memory-search input { flex: 1; min-width: 0; }

@@ -89,6 +89,7 @@ const EXPECTED_RESPONSE_TYPES: Record<
   'session.list': 'session.list.result',
   'session.open': 'session.open.result',
   'session.history': 'session.history.result',
+  'session.reply.read': 'session.reply.read.result',
   'events.replay': 'events.replay.result',
   'session.create': 'session.create.result',
   'session.presentation.set': 'session.presentation.set.result',
@@ -200,6 +201,8 @@ const EXPECTED_RESPONSE_TYPES: Record<
   'memory.update': 'memory.update.result',
   'memory.delete': 'memory.delete.result',
   'workspace.agent.inspect': 'workspace.agent.inspect.result',
+  'mcp.credential.set': 'mcp.credential.set.result',
+  'mcp.credential.delete': 'mcp.credential.delete.result',
   'audio.transcribe': 'audio.transcribe.result',
   'workspace.summary.get': 'workspace.summary.get.result',
   'changes.list': 'changes.list.result',
@@ -524,7 +527,7 @@ export class SidecarClient {
 
   private timeoutFor(commandType: UiCommand['type']): number {
     if (commandType === 'provider.test') return PROVIDER_TEST_TIMEOUT_MS
-    if (commandType === 'app.bootstrap' || commandType === 'session.history') return 120_000
+    if (commandType === 'app.bootstrap' || commandType === 'session.history' || commandType === 'session.reply.read') return 120_000
     if (commandType === 'workspace.git.deliver') return GIT_DELIVERY_TIMEOUT_MS
     if (commandType === 'workspace.review.pr.create') return 660_000
     if (commandType === 'workspace.review.pr.refresh') return 60_000

@@ -9,8 +9,11 @@ export interface QuickCapture {
 
 export const DEFAULT_QUICK_ACCELERATOR = 'Control+Alt+Q'
 const MAX_TEXT = 20_000
-const MAX_IMAGE_BYTES = 6 * 1024 * 1024
+// The picture goes to the sidecar as base64 in one protocol message (MAX_MESSAGE_BYTES, 1 MiB,
+// with its envelope); larger never arrives. Same limit as the sidecar's quick_actions.
+const MAX_IMAGE_BYTES = 700 * 1024
 const MAX_IMAGE_WIDTH = 2400
+const MIN_IMAGE_WIDTH = 480
 
 export const quickActionsSettingsSchema = z.object({
   enabled: z.boolean(),
@@ -41,9 +44,14 @@ export function captureClipboard(clipboard: ClipboardSource): QuickCapture {
   let image: string | null = null
   const picture = clipboard.readImage()
   if (!picture.isEmpty()) {
-    const { width } = picture.getSize()
-    const scaled = width > MAX_IMAGE_WIDTH ? picture.resize({ width: MAX_IMAGE_WIDTH }) : picture
-    const png = scaled.toPNG()
+    let width = Math.min(picture.getSize().width, MAX_IMAGE_WIDTH)
+    let png = (width < picture.getSize().width ? picture.resize({ width }) : picture).toPNG()
+    // A screenshot too large for one message is made smaller until it fits, while its text
+    // can still be read.
+    while (png.length > MAX_IMAGE_BYTES && width > MIN_IMAGE_WIDTH) {
+      width = Math.max(MIN_IMAGE_WIDTH, Math.floor(width * 0.75))
+      png = picture.resize({ width }).toPNG()
+    }
     if (png.length <= MAX_IMAGE_BYTES) image = png.toString('base64')
   }
   return { text, image }

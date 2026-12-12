@@ -6,6 +6,107 @@ All notable changes to the desktop app are recorded here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-13
+
+Mostly fixes, from a review of the whole program and the in-app self-check (the phone apps share
+its core), and new themes.
+
+### Upgrading
+
+- The database is upgraded on first start (schema 29). A copy is made first in `migration-backups`
+  beside the database (the newest three are kept). 1.0.0 cannot open the upgraded database: going
+  back means putting that copy in place.
+- Every MCP server, custom tool and `.agent` file is asked about once more: an approval now covers
+  the workspace scripts the command runs, not only the command line.
+- Workspace mode asks before a `run_sandbox` command, once a conversation (sensitive workspaces
+  every time). YOLO still runs it without asking.
+- YOLO mode refused every MCP and custom tool. It now runs those whose entry sets `yolo = true`;
+  the others are still refused.
+
+### Added
+
+- Themes: 林中工作室 (forest studio) and 樱花工作室 (sakura studio) change the colours, the liquid
+  glass backdrop and the 3D studio's room, a log cabin and a Japanese room. Festival themes for the
+  Spring Festival, Mid-Autumn, Halloween and Christmas come on by themselves in their days and go
+  back afterwards; Settings can skip one this time or turn them off.
+- MCP servers can be given variables (`env`) and secrets from the app's credential store
+  (`credentials`) in `.agent/mcp.toml`. Secrets are stored and removed on the Agent setup page; the
+  approval card shows the variables and credential ids, and covers them, never the secrets.
+- The command line's `serve` API takes approvals over HTTP for runs started with `"async": true`.
+- Agent setup says which MCP server did not start and why, and which custom tools were left out
+  for having a built-in tool's name.
+- The Kimi preset starts new users on kimi-k3; Kimi calls have list prices, and models without a
+  listed price are estimated instead of counted as free.
+
+### Changed
+
+- Replies appear as they are written. Before, a reply under 64 KB reached the window whole at its end.
+- Tool calls no longer wait for a process to start: two workers stay ready while a task runs, and go
+  away after five idle minutes. Each still does one task, in its own limits. On a two-hour coding task,
+  starting them took about a quarter of the time.
+- The context panel reads only while it can be seen, at most every 3 s during a turn.
+- Language servers, the science environment and debugpy install only pinned releases, checked
+  against the hashes the app carries.
+
+### Fixed
+
+- Long replies: a very long reply no longer takes gigabytes of memory, stays on screen after it ends
+  and after a reload, and stays whole when stopped halfway. Thoughts over 12,000 characters are read
+  whole after a reload, and a reply too long for one message (about 350,000 Chinese characters) can
+  still be exported. Long sources, check output and job logs are laid out in pieces.
+- Models: thinking that used up the output window widens it (up to 32,768) instead of failing with
+  "length"; a 429, a 5xx, an overloaded stream or an error inside a 200 stream is retried after a
+  wait and says why; a turn that outgrows the model's window is cut to fit; a failed request is
+  counted in usage and the budget; Qwen and Kimi report their real token usage; images a tool returns
+  reach Gemini and OpenAI.
+- Data: conversation names, pins and archive marks survive long use; paired phones, schedules and the
+  workspace history survive a file that cannot be read; one mistyped provider entry leaves the others
+  usable; the app starts after an update when the disk has no room for the pre-upgrade backup; the
+  WAL shrinks after a large write; a full picture store drops content nothing refers to, and says
+  what is full.
+- The window: a resync during a reply no longer leaves a second copy of it; approvals waiting in other
+  conversations survive opening one; an expert's question stays with its conversation; the composer's
+  tool menu closes on a choice, a click elsewhere, Escape or a switch.
+- Git: large `git_status` and `git_log` are cut instead of failing; `git_blame` works on long files;
+  the tools find the repository from a subfolder; `git_commit` uses your own name and email; a
+  failed commit from the changes page can be retried; merge conflicts can be settled from inside the
+  repository.
+- Processes: a command that leaves a process holding its pipes returns on time with its output;
+  stopping a terminal ends its process tree; a long `run_terminal` timeout is waited for; quoted
+  paths in `cmd` commands run as written; a crashed language server is started again.
+- Office and research: Word numbering, official-document format, document comparison and mail merge;
+  Excel formula values and newer functions; ID and card numbers keep their digits; crafted Outlook
+  `.msg` and OFD files fail alone; phone photos go upright into PDFs and slides; BibTeX years like
+  `2020a` and commands like `\rho` import; the reference check asks doi.org before calling a DOI
+  missing.
+- Tools, from the in-app self-check: `todo` takes the fields models send (null, `todo_id`, "done")
+  and names a wrong one; a spreadsheet build and an official document take `output` as the file
+  name; Excel files written by `create_xlsx` and `update_xlsx` carry their formula results, so a
+  viewer that does not calculate shows values; new Word, Excel, PowerPoint and PDF files create
+  their folders; web search leaves out sponsored results; the reference check calls a reference it
+  cannot match "not confirmed" rather than possibly made up, and unverifiable when Crossref does not
+  answer; proofread says which mistakes it leaves to the model; `search_files` without a path
+  searches the workspace instead of being refused.
+- Scheduled prompts run on local time and run once after a sleep. Session search finds a Chinese
+  word inside a sentence. Every folder has its interrupted runs recovered. The sidecar logs and
+  answers an unexpected error instead of ending.
+
+### Security
+
+- The browser tool opens only the internet and this computer; `check_page` opens only the folder's
+  files and no private networks; a browser screenshot runs no script of the model's.
+- Read-only git tools no longer run filter commands from the repository's config.
+- A project's protected paths hold for every tool that writes files, and the agent cannot lift the
+  project's rules by editing `.agent/project.json`. After outside instructions, each write to
+  `AGENTS.md` or a skill asks.
+- The secret check before a commit reads the repository committed to.
+- Opening a file does not run a program the folder brought along; the LaTeX compile reads no files
+  outside the workspace; Office and WPS convert to PDF with macros off.
+- `read_terminal` reads only a terminal of the conversation's folder, with keys masked.
+- The firewall fix opens only the phone connection's port.
+- Knowledge base document titles reach the model as data; a harmless example phrase no longer hides
+  a real "ignore previous instructions".
+
 ## [1.0.0] - 2026-11-02
 
 ### Added

@@ -19,7 +19,7 @@ export interface ProviderPreset {
 export const CLOUD_PROVIDER_PRESETS: readonly ProviderPreset[] = [
   { id: 'deepseek', name: 'DeepSeek', protocol: 'openai-compatible', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-flash', keyUrl: 'https://platform.deepseek.com/api_keys', note: 'setup.note.china' },
   { id: 'qwen', name: 'Qwen (Alibaba Cloud)', nameKey: 'setup.name.qwen', protocol: 'openai-compatible', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen3.8-flash', keyUrl: 'https://bailian.console.aliyun.com/', note: 'setup.note.china' },
-  { id: 'kimi', name: 'Kimi (Moonshot)', nameKey: 'setup.name.kimi', protocol: 'openai-compatible', baseUrl: 'https://api.moonshot.cn/v1', model: 'kimi-k2.6', keyUrl: 'https://platform.moonshot.cn/console/api-keys', note: 'setup.note.china' },
+  { id: 'kimi', name: 'Kimi (Moonshot)', nameKey: 'setup.name.kimi', protocol: 'openai-compatible', baseUrl: 'https://api.moonshot.cn/v1', model: 'kimi-k3', keyUrl: 'https://platform.moonshot.cn/console/api-keys', note: 'setup.note.china' },
   { id: 'glm', name: 'GLM (Zhipu)', nameKey: 'setup.name.glm', protocol: 'openai-compatible', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-5.3-flash', keyUrl: 'https://open.bigmodel.cn/usercenter/apikeys', note: 'setup.note.china' },
   { id: 'openai', name: 'OpenAI', protocol: 'openai-compatible', baseUrl: 'https://api.openai.com/v1', model: 'gpt-5.6-sol', keyUrl: 'https://platform.openai.com/api-keys', note: 'setup.note.abroad' },
   { id: 'anthropic', name: 'Claude (Anthropic)', protocol: 'anthropic', baseUrl: 'https://api.anthropic.com/v1', model: 'claude-sonnet-5-5', keyUrl: 'https://console.anthropic.com/settings/keys', note: 'setup.note.abroad' },

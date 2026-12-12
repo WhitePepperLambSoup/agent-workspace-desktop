@@ -2,8 +2,11 @@ import type { AgentWorkspaceApi, ProviderSettingsInput, UiEvent, UiResponse } fr
 import type { Autonomy, JsonValue } from '../../../shared/protocol'
 import { createWorkbenchStore, type WorkbenchStore } from '../state/workbench-store'
 import { ComposerDraftStore } from '../state/composer-drafts'
+import { replyOfReasoningRow } from '../state/projection-parsers'
+import { MESSAGE_DISPLAY_CHARS } from '../markdown/source'
 
 const RESYNC_RETRY_MS = 2000
+const REPLY_READ_RETRY_MS = 30_000
 
 export class GatewayCommandError extends Error {
   readonly name = 'GatewayCommandError'
@@ -35,8 +38,16 @@ export class WorkbenchBridgeClient {
   // The debugger's state and output, for the debug panel.
   private readonly debugListeners = new Set<(event: UiEvent) => void>()
 
+  // Long replies being read (Infinity), or not to be tried again before this time.
+  private readonly replyReads = new Map<string, number>()
+
   constructor(private readonly api: AgentWorkspaceApi) {
-    this.store = createWorkbenchStore({ requestResync: () => this.resync() })
+    this.store = createWorkbenchStore({
+      requestResync: () => this.resync(),
+      requestReplyRest: (sessionId, eventId, held, total) => queueMicrotask(() => {
+        void this.readRestOfReply(sessionId, eventId, held, total)
+      }),
+    })
   }
 
   onDebugEvent(listener: (event: UiEvent) => void): () => void {
@@ -458,6 +469,15 @@ export class WorkbenchBridgeClient {
 
   async inspectAgentSetup(): Promise<UiResponse> {
     return this.invoke({ type: 'workspace.agent.inspect', payload: {}, sessionId: null })
+  }
+
+  /** Keep the secret of a credential an MCP server of the open folder names; it is not sent back. */
+  async setMcpCredential(credentialId: string, secret: string): Promise<UiResponse> {
+    return this.invoke({ type: 'mcp.credential.set', payload: { credentialId, secret }, sessionId: null })
+  }
+
+  async deleteMcpCredential(credentialId: string): Promise<UiResponse> {
+    return this.invoke({ type: 'mcp.credential.delete', payload: { credentialId }, sessionId: null })
   }
 
   async getSessionUsage(sessionId: string): Promise<UiResponse> {
@@ -1656,6 +1676,37 @@ export class WorkbenchBridgeClient {
     // guards instead of silently losing the page.
     this.store.applyHistoryPage(response)
     return response
+  }
+
+  /**
+   * The rest of a long reply, of which a history page holds the start. The row takes it all at once,
+   * so that its Markdown is parsed once more and not after each piece. Until then, or if this fails,
+   * the row says how much it holds. Any later snapshot tries again.
+   */
+  private async readRestOfReply(sessionId: string, eventId: string, held: number, total: number): Promise<void> {
+    if ((this.replyReads.get(eventId) ?? 0) > Date.now()) return
+    this.replyReads.set(eventId, Number.POSITIVE_INFINITY)
+    const goal = Math.min(total, MESSAGE_DISPLAY_CHARS)
+    // The row of a reply's thoughts reads them from the reply's own event.
+    const reply = replyOfReasoningRow(eventId)
+    let rest = ''
+    let failed = false
+    try {
+      while (held + rest.length < goal && !failed) {
+        const from = held + rest.length
+        const payload: Record<string, JsonValue> = reply === null ? { eventId, from } : { eventId: reply, from, part: 'reasoning' }
+        const response = await this.invoke({ type: 'session.reply.read', payload, sessionId })
+        const piece = response.payload.text
+        if (typeof piece === 'string' && piece) rest += piece
+        else failed = true
+      }
+    } catch (error) {
+      // Another conversation was opened: this one reads again when it comes back.
+      failed = !(error instanceof GatewayCommandError && error.code === 'invalid_session')
+    }
+    if (failed) this.replyReads.set(eventId, Date.now() + REPLY_READ_RETRY_MS)
+    else this.replyReads.delete(eventId)
+    if (rest) this.store.applyReplyRest(sessionId, eventId, held, rest.slice(0, goal - held))
   }
 
   async startTurn(

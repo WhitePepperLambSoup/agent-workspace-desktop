@@ -78,6 +78,8 @@ type InspectorRegistry = Pick<ContributionRegistry, 'getInspectorPages' | 'resol
 
 interface InspectorProps {
   open: boolean
+  /** Open, but something else is on top of it, as with the studio view. */
+  covered?: boolean
   reference?: boolean
   drawer?: boolean
   onClose: () => void
@@ -87,7 +89,7 @@ interface InspectorProps {
   drawerRef?: (element: HTMLElement | null) => void
 }
 
-export function Inspector({ open, reference = false, drawer = false, onClose, state, client, registry, drawerRef }: InspectorProps) {
+export function Inspector({ open, covered = false, reference = false, drawer = false, onClose, state, client, registry, drawerRef }: InspectorProps) {
   const { locale, t } = useOptionalI18n()
   const [active, setActive] = useState<string>('context')
   const tabsRef = useRef<Array<HTMLButtonElement | null>>([])
@@ -130,6 +132,7 @@ export function Inspector({ open, reference = false, drawer = false, onClose, st
         state={state}
         client={client}
         onExcludeAttachment={retryContextWithoutImage}
+        visible={open && !covered}
       />
     ),
     tasks: <TasksInspectorPage state={state} client={client} />,

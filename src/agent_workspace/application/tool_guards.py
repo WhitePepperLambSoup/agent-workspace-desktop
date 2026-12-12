@@ -14,12 +14,13 @@ import csv
 import io
 import json
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from html.parser import HTMLParser
 from pathlib import PurePosixPath
 from typing import Any
 
 from agent_workspace.application.ports import ToolHooks
+from agent_workspace.core.models import ToolSpec
 from agent_workspace.core.prompt_injection import classify_prompt_injection
 
 # ---- A file that is broken for its type ---------------------------------------------------------
@@ -242,6 +243,11 @@ class GuardedToolHooks:
     ) -> None:
         self._inner = inner
         self._on_outside_content = on_outside_content
+
+    def bind_tools(self, specs: Iterable[ToolSpec]) -> None:
+        bind = getattr(self._inner, "bind_tools", None)
+        if callable(bind):
+            bind(specs)
 
     async def before_tool(
         self, name: str, arguments: Mapping[str, Any], *, session_id: str

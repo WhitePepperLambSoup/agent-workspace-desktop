@@ -37,6 +37,7 @@ from agent_workspace.core.models import (
 )
 from agent_workspace.core.session import Session
 from agent_workspace.core.workspace_catalog import WorkspaceCatalog
+from agent_workspace.credentials import CredentialStore
 from agent_workspace.knowledge.watch import FolderWatch
 from agent_workspace.providers.health import (
     ProviderHealthResult,
@@ -89,6 +90,7 @@ class GatewayState:
     _active_queue_id: str | None
     _active_turn: str | None
     _agent_control: AgentControlService | None
+    _runs_recovered_in: set[Path]
     _approval_ledger: dict[str, _ApprovalEntry]
     _team_grants: dict[str, set[str]]
     _team_distrusted: set[str]
@@ -136,7 +138,6 @@ class GatewayState:
     _month_cost: tuple[str, float, float] | None
     _next_wire_sequence: int
     _orchestration_runtime: object | None
-    _pending_autonomy_request: tuple[str, Autonomy] | None
     _pending_host_events: list[Event]
     _pending_session_activation_id: str | None
     _pending_workspace_activation: tuple[Path, ProviderConfig] | None
@@ -216,6 +217,8 @@ class GatewayState:
         def _open_folder(self) -> Path: ...
 
         def _quick_provider(self) -> ProviderConfig: ...
+
+        def _mcp_credentials(self) -> CredentialStore: ...
 
         # Used by the phone's code review (device_review.py), defined by other mixins.
         def _device_call[T](self, function: Callable[..., T], *arguments: object) -> T: ...

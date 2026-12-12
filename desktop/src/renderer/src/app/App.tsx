@@ -33,25 +33,34 @@ function loadAppearance(): AppearanceState {
       (candidate.transparentDesktop !== undefined && typeof candidate.transparentDesktop !== 'boolean') ||
       (candidate.refraction !== undefined && typeof candidate.refraction !== 'boolean') ||
       (candidate.backdrop !== undefined && !BACKDROPS.includes(candidate.backdrop)) ||
-      (candidate.graphics !== undefined && !GRAPHICS_QUALITIES.includes(candidate.graphics))
+      (candidate.graphics !== undefined && !GRAPHICS_QUALITIES.includes(candidate.graphics)) ||
+      (candidate.festivalThemes !== undefined && typeof candidate.festivalThemes !== 'boolean') ||
+      (candidate.festivalSkip !== undefined && typeof candidate.festivalSkip !== 'string')
     ) {
       return DEFAULT_APPEARANCE
     }
-    const resolved = resolveAppearance(candidate)
-    return {
-      mode: resolved.mode,
-      colorMode: resolved.colorMode,
-      palette: resolved.palette,
-      intensity: resolved.intensity,
-      reduceMotion: resolved.reduceMotion,
-      highContrast: resolved.highContrast,
-      transparentDesktop: resolved.transparentDesktop ?? false,
-      ...(resolved.refraction === false ? { refraction: false } : {}),
-      ...(resolved.backdrop === 'field' ? { backdrop: 'field' as const } : {}),
-      ...(resolved.graphics === 'high' ? { graphics: 'high' as const } : {}),
-    }
+    return storedAppearance(candidate)
   } catch {
     return DEFAULT_APPEARANCE
+  }
+}
+
+/** What is kept of an appearance: the choices, with the optional ones only when set. */
+function storedAppearance(input: Partial<AppearanceState>): AppearanceState {
+  const resolved = resolveAppearance(input)
+  return {
+    mode: resolved.mode,
+    colorMode: resolved.colorMode,
+    palette: resolved.palette,
+    intensity: resolved.intensity,
+    reduceMotion: resolved.reduceMotion,
+    highContrast: resolved.highContrast,
+    transparentDesktop: resolved.transparentDesktop ?? false,
+    ...(resolved.refraction === false ? { refraction: false } : {}),
+    ...(resolved.backdrop === 'field' ? { backdrop: 'field' as const } : {}),
+    ...(resolved.graphics === 'high' ? { graphics: 'high' as const } : {}),
+    ...(resolved.festivalThemes === false ? { festivalThemes: false } : {}),
+    ...(resolved.festivalSkip ? { festivalSkip: resolved.festivalSkip } : {}),
   }
 }
 
@@ -103,20 +112,23 @@ export function App({ client, registry }: { client?: WorkbenchBridgeClient; regi
     }
   }, [appearance.highContrast, appearance.mode, appearance.colorMode, appearance.transparentDesktop])
 
-  const updateAppearance = (nextAppearance: AppearanceState): void => {
-    const next = resolveAppearance(nextAppearance)
-    const stored: AppearanceState = {
-      mode: next.mode,
-      colorMode: next.colorMode,
-      palette: next.palette,
-      intensity: next.intensity,
-      reduceMotion: next.reduceMotion,
-      highContrast: next.highContrast,
-      transparentDesktop: next.transparentDesktop,
-      ...(next.refraction === false ? { refraction: false } : {}),
-      ...(next.backdrop === 'field' ? { backdrop: 'field' as const } : {}),
-      ...(next.graphics === 'high' ? { graphics: 'high' as const } : {}),
+  // A festival begins or ends while the window is open: the day is checked when it comes back to the
+  // front and every few minutes, and the window re-renders with the day's palette.
+  const [, setDay] = useState(() => new Date().toDateString())
+  useEffect(() => {
+    const check = (): void => setDay(new Date().toDateString())
+    const timer = window.setInterval(check, 10 * 60_000)
+    window.addEventListener('focus', check)
+    document.addEventListener('visibilitychange', check)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('focus', check)
+      document.removeEventListener('visibilitychange', check)
     }
+  }, [])
+
+  const updateAppearance = (nextAppearance: AppearanceState): void => {
+    const stored = storedAppearance(nextAppearance)
     setAppearance(stored)
     try {
       localStorage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify(stored))
@@ -130,7 +142,7 @@ export function App({ client, registry }: { client?: WorkbenchBridgeClient; regi
       className="app-shell"
       data-testid="app-shell"
       data-color-mode={renderedColorMode}
-      data-palette={appearance.palette}
+      data-palette={resolved.effectivePalette}
       data-material={resolved.effectiveMode}
       data-high-contrast={appearance.highContrast ? 'true' : 'false'}
       data-reduced-motion={appearance.reduceMotion ? 'true' : 'false'}

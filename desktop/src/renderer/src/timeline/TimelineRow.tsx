@@ -69,7 +69,7 @@ function PhoneOrigin({ origin }: { origin: NonNullable<MessageEntry['origin']> }
   )
 }
 
-function MessageActionBar({ text, actions, readable }: { text: string; actions?: MessageActions; readable: boolean }) {
+function MessageActionBar({ text, actions, readable, eventId }: { text: string; actions?: MessageActions; readable: boolean; eventId?: string }) {
   const { t } = useOptionalI18n()
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
   const [reading, setReading] = useState(false)
@@ -105,7 +105,7 @@ function MessageActionBar({ text, actions, readable }: { text: string; actions?:
     setExportOpen(false)
     try {
       const rendered = from.closest('.timeline-row')?.querySelector('.markdown-body') ?? null
-      const path = await exportAnswer(format, text, rendered)
+      const path = await exportAnswer(format, text, rendered, eventId)
       setExported(path ? t('timeline.exported', { path }) : t('timeline.exportFailed'))
     } catch {
       setExported(t('timeline.exportFailed'))
@@ -271,9 +271,9 @@ export function TimelineRow({ entry, onOpenExternal, actions, noticeActions }: {
       <header className="message-header">
         <span>{t(ROLE_KEYS[entry.role])}</span>
         {entry.origin ? <PhoneOrigin origin={entry.origin} /> : null}
-        {showActions ? <MessageActionBar text={body} actions={actions} readable={entry.role === 'assistant'} /> : null}
+        {showActions ? <MessageActionBar text={body} actions={actions} readable={entry.role === 'assistant'} eventId={entry.id} /> : null}
       </header>
-      <SafeMarkdown source={body} resources={entry.resources} streaming={entry.open === true} onOpenExternal={onOpenExternal} onOpenFile={openAnswerFile} />
+      <SafeMarkdown source={body} fullLength={entry.fullLength} resources={entry.resources} streaming={entry.open === true} onOpenExternal={onOpenExternal} onOpenFile={openAnswerFile} />
       {userDisplay?.filenames.length ? <ul className="user-attachment-labels">
         {userDisplay.filenames.map((filename, index) => (
           <li className="user-attachment-label" key={`${index}:${filename}`}>

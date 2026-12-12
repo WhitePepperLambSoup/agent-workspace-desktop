@@ -1,21 +1,30 @@
-import { FilePlus2, PencilLine, RefreshCw, Save, X } from 'lucide-react'
+import { FilePlus2, KeyRound, PencilLine, RefreshCw, Save, Trash2, X } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 
+import type { UiResponse } from '../../../shared/api'
 import type { WorkbenchBridgeClient } from '../bridge/client'
 import { useOptionalI18n } from '../i18n/I18nProvider'
 import type { MessageKey } from '../i18n/messages'
 
-type SetupClient = Pick<WorkbenchBridgeClient, 'inspectAgentSetup' | 'readWorkspaceFile' | 'writeWorkspaceFile'>
+type SetupClient = Pick<WorkbenchBridgeClient, 'inspectAgentSetup' | 'readWorkspaceFile' | 'writeWorkspaceFile' | 'setMcpCredential' | 'deleteMcpCredential'>
 
 interface FileFact { path: string; exists: boolean; bytes: number }
+// A variable a server gets from the credential store, by credential id; stored is null when the
+// store could not be read.
+interface ServerCredential { variable: string; id: string; stored: boolean | null }
 interface SetupReport {
   instructions: FileFact[]
   skills: Array<{ id: string; name: string; description: string; path: string }>
   skillFiles: string[]
   skillError: string | null
-  mcp: FileFact & { servers: Array<{ id: string; command: string[] }>; error: string | null }
+  // failed: why the running agent started without this server.
+  mcp: FileFact & { servers: Array<{ id: string; command: string[]; failed: string | null; credentials: ServerCredential[] }>; error: string | null }
   customTools: Array<{ name: string; description: string; path: string }>
   customToolError: string | null
+  // Approved .agent files the running agent left out because they could not be read, and why.
+  skippedFiles: Array<{ path: string; reason: string }>
+  // Custom tools the running agent left out because a built-in tool has the name.
+  skippedTools: Array<{ name: string; path: string }>
 }
 
 const AGENTS_TEMPLATE = `# Project instructions
@@ -35,6 +44,16 @@ servers = []
 # [[servers]]
 # id = "filesystem"
 # command = ["npx", "-y", "@modelcontextprotocol/server-filesystem", "."]
+#
+# A server starts without this computer's secrets. env sets variables as written;
+# credentials gives a variable a secret kept in the app's credential store, never in
+# this file: once this file is saved, store it under MCP servers on this page.
+# Both are shown when it asks, and a change asks again.
+# [[servers]]
+# id = "github"
+# command = ["npx", "-y", "@modelcontextprotocol/server-github"]
+# env = { GITHUB_API_URL = "https://api.github.com" }
+# credentials = { GITHUB_PERSONAL_ACCESS_TOKEN = "github" }
 `
 
 export function skillTemplate(id: string): string {
@@ -69,10 +88,32 @@ export function parseSetupReport(payload: unknown): SetupReport {
     skills: list(value.skills).map((skill) => ({ id: String(skill.id ?? ''), name: String(skill.name ?? ''), description: String(skill.description ?? ''), path: String(skill.path ?? '') })),
     skillFiles: Array.isArray(value.skillFiles) ? value.skillFiles.filter((item): item is string => typeof item === 'string') : [],
     skillError: text(value.skillError),
-    mcp: { ...fileFact(mcp), servers: list(mcp.servers).map((server) => ({ id: String(server.id ?? ''), command: Array.isArray(server.command) ? server.command.map(String) : [] })), error: text(mcp.error) },
+    mcp: {
+      ...fileFact(mcp),
+      servers: list(mcp.servers).map((server) => ({
+        id: String(server.id ?? ''),
+        command: Array.isArray(server.command) ? server.command.map(String) : [],
+        failed: text(server.failed),
+        credentials: list(server.credentialIds).map((item) => ({ variable: String(item.variable ?? ''), id: String(item.id ?? ''), stored: typeof item.stored === 'boolean' ? item.stored : null })),
+      })),
+      error: text(mcp.error),
+    },
     customTools: list(value.customTools).map((tool) => ({ name: String(tool.name ?? ''), description: String(tool.description ?? ''), path: String(tool.path ?? '') })),
     customToolError: text(value.customToolError),
+    skippedFiles: list(value.skippedFiles).map((file) => ({ path: String(file.path ?? ''), reason: String(file.reason ?? '') })),
+    skippedTools: list(value.skippedTools).map((tool) => ({ name: String(tool.name ?? ''), path: String(tool.path ?? '') })),
   }
+}
+
+function expectCredentialResult(response: UiResponse, type: 'mcp.credential.set.result' | 'mcp.credential.delete.result'): void {
+  if (response.type !== type) throw new Error('unexpected_response')
+}
+
+function credentialError(reason: unknown, fallback: MessageKey): MessageKey {
+  const code = asRecord(reason).code
+  if (code === 'invalid_mcp_credential_secret') return 'agentSetup.credentialInvalid'
+  if (code === 'unknown_mcp_credential') return 'agentSetup.credentialNotNamed'
+  return fallback
 }
 
 interface EditorState { path: string; content: string; sha256: string | null; creating: boolean }
@@ -85,6 +126,12 @@ export function AgentSetup({ client, workspaceKey }: { client?: Partial<SetupCli
   const [editor, setEditor] = useState<EditorState | null>(null)
   const [saving, setSaving] = useState(false)
   const [newSkill, setNewSkill] = useState('')
+  // The credential row whose secret field is open (server id and variable), and what is typed in
+  // it, forgotten once it is stored or the field closes; the sidecar never sends it back.
+  const [secretRow, setSecretRow] = useState<string | null>(null)
+  const [secret, setSecret] = useState('')
+  const [credentialBusy, setCredentialBusy] = useState(false)
+  const [notice, setNotice] = useState<MessageKey | null>(null)
   const available = Boolean(client?.inspectAgentSetup && client.readWorkspaceFile && client.writeWorkspaceFile && workspaceKey)
 
   const inspect = useCallback(async (): Promise<void> => {
@@ -100,8 +147,50 @@ export function AgentSetup({ client, workspaceKey }: { client?: Partial<SetupCli
   useEffect(() => {
     setReport(null)
     setEditor(null)
+    setSecretRow(null)
+    setSecret('')
+    setNotice(null)
     if (available) void inspect()
   }, [available, inspect, workspaceKey])
+
+  const closeSecret = (): void => {
+    setSecretRow(null)
+    setSecret('')
+  }
+
+  const storeCredential = async (credentialId: string): Promise<void> => {
+    if (!client?.setMcpCredential || credentialBusy || !secret) return
+    setCredentialBusy(true)
+    setError(null)
+    setNotice(null)
+    try {
+      expectCredentialResult(await client.setMcpCredential(credentialId, secret), 'mcp.credential.set.result')
+      closeSecret()
+      setNotice('agentSetup.credentialSaved')
+      await inspect()
+    } catch (reason) {
+      setError(credentialError(reason, 'agentSetup.credentialSaveFailed'))
+    } finally {
+      setCredentialBusy(false)
+    }
+  }
+
+  const removeCredential = async (credentialId: string): Promise<void> => {
+    if (!client?.deleteMcpCredential || credentialBusy) return
+    if (!window.confirm(t('agentSetup.removeCredentialConfirm', { id: credentialId }))) return
+    setCredentialBusy(true)
+    setError(null)
+    setNotice(null)
+    try {
+      expectCredentialResult(await client.deleteMcpCredential(credentialId), 'mcp.credential.delete.result')
+      setNotice('agentSetup.credentialRemoved')
+      await inspect()
+    } catch (reason) {
+      setError(credentialError(reason, 'agentSetup.credentialRemoveFailed'))
+    } finally {
+      setCredentialBusy(false)
+    }
+  }
 
   const open = async (path: string, template: string): Promise<void> => {
     if (!client?.readWorkspaceFile) return
@@ -190,6 +279,33 @@ export function AgentSetup({ client, workspaceKey }: { client?: Partial<SetupCli
       ) : null}
 
       {report === null ? <p className="route-note" role="status">{t('agentSetup.loading')}</p> : <>
+        {report.skippedFiles.length > 0 ? (
+          <section className="agent-setup-group" aria-labelledby="agent-skipped-heading">
+            <h3 id="agent-skipped-heading">{t('agentSetup.skippedFiles')}</h3>
+            <ul className="agent-setup-list">
+              {report.skippedFiles.map((file) => (
+                <li key={file.path}>
+                  <code>{file.path}</code>
+                  <p role="status" className="route-error"><span>{t('agentSetup.fileSkipped')}</span> <code>{file.reason}</code></p>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+        {report.skippedTools.length > 0 ? (
+          <section className="agent-setup-group" aria-labelledby="agent-skipped-tools-heading">
+            <h3 id="agent-skipped-tools-heading">{t('agentSetup.skippedTools')}</h3>
+            <ul className="agent-setup-list">
+              {report.skippedTools.map((tool) => (
+                <li key={tool.name}>
+                  <strong>{tool.name}</strong><code>{tool.path}</code>
+                  <p role="status" className="route-error">{t('agentSetup.toolNameTaken', { name: tool.name })}</p>
+                  {editButton(tool.path, '', true)}
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
         <section className="agent-setup-group" aria-labelledby="agent-instructions-heading">
           <h3 id="agent-instructions-heading">{t('agentSetup.instructions')}</h3>
           <p className="route-note">{t('agentSetup.instructionsHelp')}</p>
@@ -231,9 +347,49 @@ export function AgentSetup({ client, workspaceKey }: { client?: Partial<SetupCli
           <h3 id="agent-mcp-heading">{t('agentSetup.mcp')}</h3>
           <p className="route-note">{t('agentSetup.mcpHelp')}</p>
           {report.mcp.error ? <p role="status" className="route-error"><span>{t('agentSetup.invalidFile')}</span> <code>{report.mcp.error}</code></p> : null}
+          {notice ? <p role="status" className="route-note">{t(notice)}</p> : null}
           <ul className="agent-setup-list">
             {report.mcp.servers.map((server) => (
-              <li key={server.id}><strong>{server.id}</strong><code title={server.command.join(' ')}>{server.command.join(' ')}</code></li>
+              <li key={server.id} className={server.credentials.length ? 'agent-setup-server' : undefined}>
+                <strong>{server.id}</strong><code title={server.command.join(' ')}>{server.command.join(' ')}</code>
+                {server.failed ? <p role="status" className="route-error"><span>{t('agentSetup.serverFailed')}</span> <code>{server.failed}</code></p> : null}
+                {server.failed && server.credentials.some((item) => item.stored === false) ? <p className="route-note">{t('agentSetup.credentialNeeded')}</p> : null}
+                {server.credentials.length ? (
+                  <ul className="agent-setup-credentials" aria-label={t('agentSetup.credentials', { server: server.id })}>
+                    {server.credentials.map((item) => {
+                      const row = `${server.id}\n${item.variable}`
+                      return (
+                        <li key={item.variable}>
+                          <code>{item.variable}</code>
+                          <small>{t('agentSetup.credentialId', { id: item.id })}</small>
+                          <span className="agent-setup-state" data-ok={item.stored ? 'true' : undefined}>
+                            {t(item.stored ? 'agentSetup.credentialStored' : item.stored === false ? 'agentSetup.credentialMissing' : 'agentSetup.credentialUnreadable')}
+                          </span>
+                          {client?.setMcpCredential ? (
+                            <button type="button" className="agent-setup-action" disabled={credentialBusy} onClick={() => { setSecret(''); setSecretRow(row) }}>
+                              <KeyRound size={14} aria-hidden="true" /><span>{t(item.stored ? 'agentSetup.replaceCredential' : 'agentSetup.storeCredential')}</span>
+                            </button>
+                          ) : null}
+                          {client?.deleteMcpCredential && item.stored !== false ? (
+                            <button type="button" className="agent-setup-action" disabled={credentialBusy} onClick={() => void removeCredential(item.id)}>
+                              <Trash2 size={14} aria-hidden="true" /><span>{t('agentSetup.removeCredential')}</span>
+                            </button>
+                          ) : null}
+                          {secretRow === row ? (
+                            <form className="agent-setup-credential-form" onSubmit={(event) => { event.preventDefault(); void storeCredential(item.id) }}>
+                              <input type="password" autoComplete="new-password" spellCheck={false} autoFocus maxLength={2560}
+                                aria-label={t('agentSetup.credentialSecret', { id: item.id })} value={secret} onChange={(event) => setSecret(event.target.value)} />
+                              <button type="submit" className="agent-setup-primary" disabled={credentialBusy || !secret}><Save size={14} aria-hidden="true" /><span>{t('agentSetup.save')}</span></button>
+                              <button type="button" className="agent-setup-action" onClick={closeSecret}><X size={14} aria-hidden="true" /><span>{t('agentSetup.cancel')}</span></button>
+                              <small>{t('agentSetup.credentialHelp')}</small>
+                            </form>
+                          ) : null}
+                        </li>
+                      )
+                    })}
+                  </ul>
+                ) : null}
+              </li>
             ))}
             {report.mcp.servers.length === 0 ? <li className="agent-setup-empty">{t('agentSetup.noServers')}</li> : null}
           </ul>

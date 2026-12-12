@@ -65,13 +65,16 @@ export function useShellLook(): StudioOptions {
       reducedMotion: systemReduced || shell?.getAttribute('data-reduced-motion') === 'true',
       accent: /^#[0-9a-f]{6}$/i.test(accent) ? accent : '#4b8fe6',
       quality: shell?.getAttribute('data-graphics') === 'high' ? 'high' : 'standard',
+      // A theme palette (forest, sakura, a festival's) dresses the room; dressing.ts ignores the rest.
+      dressing: shell?.getAttribute('data-palette') ?? '',
     }
   }, [])
   const [look, setLook] = useState(read)
   useEffect(() => {
     const update = (): void => {
       const next = read()
-      setLook((current) => (current.dark === next.dark && current.reducedMotion === next.reducedMotion && current.accent === next.accent && current.quality === next.quality ? current : next))
+      setLook((current) => (current.dark === next.dark && current.reducedMotion === next.reducedMotion && current.accent === next.accent && current.quality === next.quality
+        && current.dressing === next.dressing ? current : next))
     }
     const shell = document.querySelector('[data-color-mode]')
     const observer = shell ? new MutationObserver(update) : null

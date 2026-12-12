@@ -1202,6 +1202,8 @@
 .timeline-notice[data-kind="failed"] > svg { color: var(--danger-text, var(--danger)); }
 .timeline-notice[data-kind="untrusted"] { color: var(--text); border-color: color-mix(in srgb, var(--warning, #e0a13a) 50%, transparent); }
 .timeline-notice[data-kind="untrusted"] > svg { color: var(--warning-text, var(--warning, #b97a12)); }
+/* A quiet line under a reply whose turn ended at its budget. */
+.timeline-notice[data-kind="budget"] { padding: 0 10px; font-size: 11px; border-color: transparent; background: none; }
 .timeline-notice-body { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; overflow-wrap: anywhere; }
 .timeline-notice-body details { flex-basis: 100%; }
 .timeline-notice-body summary { width: max-content; color: var(--text-muted); cursor: pointer; }

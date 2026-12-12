@@ -43,7 +43,8 @@ In particular:
   user can: the conversations' database and the Credential Manager entries included.
   A complete manifest is committed as a content-addressed changeset event in the same transaction
   as sandbox settlement. Binary postimages are bounded to 16 MiB each and 64 MiB per captured batch;
-  the SQLite binary artifact store rejects new writes above 512 MiB.
+  the SQLite binary artifact store (pictures, screenshots and sandbox changes) rejects new writes
+  above 512 MiB, after first removing content no conversation refers to any more.
   `apply_sandbox_change` applies one supported file or empty-directory transition from the current
   session at a time. It follows normal path approval, requires the expected postimage digest or
   `null`, verifies the live node type, content, executable state, and ordered dependencies, uses an
@@ -62,8 +63,9 @@ In particular:
   public IP addresses on port 443. It ignores proxy settings, pins a validated DNS address for each
   connection, permits only same-origin redirects, and limits response MIME types and size. The full
   URL query is network egress and is displayed for approval. Fetched content is untrusted tool data.
-- Saved research sources remain untrusted data. Each artifact is bounded to 128 KiB of UTF-8 text,
-  keyed by its SHA-256 digest, and committed in the same SQLite transaction as its source event and
+- Saved research sources remain untrusted data. Each artifact is bounded to 240,000 bytes of UTF-8
+  text (what `web_fetch` returns: 60,000 characters of a page's text, or 128 KiB raw), keyed by its
+  SHA-256 digest, and committed in the same SQLite transaction as its source event and
   tool settlement. The source projector requires a matching, earlier, complete `web_fetch` result in
   the same session and verifies its URL, title, content, MIME, timestamp, and observed-response
   metadata. Citations cannot cross sessions; quoted text must occur exactly in the referenced
@@ -164,8 +166,9 @@ In particular:
   folder with build files under `.latex-build`. Tectonic, when the user installs it, is a pinned
   release checked against its SHA-256 before use.
 - The scientific Python environment is installed only when the user asks: uv is a pinned wheel
-  checked against its SHA-256; Python and the packages come from PyPI or a mirror in China and are
-  not pinned by hash (their versions are written to `requirements.lock.txt`). It lives in the
+  checked against its SHA-256; the packages come from PyPI or a mirror in China as the exact
+  releases the app lists with their SHA-256 (`requirements.lock.txt`, installed with
+  `--require-hashes`, wheels only); Python itself comes from uv's managed builds. It lives in the
   app's data folder and changes no other Python. Correcting a figure's points re-runs the script
   that drew the figure, inside the open folder, after the user saves the correction.
 - `remote_run`, `remote_copy` and `slurm_jobs` run the user's own `ssh` and `scp` with
@@ -190,21 +193,47 @@ In particular:
   conversation only when the user picks an action, and a table screenshot is recognized locally
   and saved under the folder's `exports/`.
 - Language servers: Pyright and the TypeScript server are downloaded on first use from the npm
-  registry (npmmirror, then npmjs.org); each package is checked against the registry's SHA-512
-  integrity before it is unpacked into the app's tools folder, and runs on the computer's Node or
+  registry (npmmirror, then npmjs.org); each package is an exact release checked against the
+  SHA-512 the app pins for it (not the registry's own metadata) before it is unpacked into the
+  app's tools folder, and runs on the computer's Node or
   the app's own Electron in Node mode. Other servers are used only when already installed. They
-  read the folder's files and send nothing out.
+  read the folder's files and send nothing out. Opening or writing a file does not run a program
+  the folder brought along: until the user accepts the folder's commands, Pyright gets the paths
+  of its virtual environment's packages and not its interpreter, rust-analyzer is not started
+  (it runs cargo to read the project, and cargo honours the folder's `.cargo/config.toml` and
+  `rust-toolchain` file, so Rust diagnostics wait for that acceptance), and the TypeScript server
+  always uses the app's own TypeScript. The debugger's status reads a virtual
+  environment's files; its Python runs when the user starts a debug session.
 - Project checks run the commands of `.agent/project.json` (or the ones detected) only after the
   user accepts that folder's list; a changed list asks again. Project rules can refuse writes to
   protected paths and a commit whose staged changes look like they contain a secret.
+- `.agent/openapi.json`, `prompt-assembly.json`, `schedule.toml` and `optimizations.json` or
+  `.toml` get the approval MCP servers and custom tools get; without it they are not read. The
+  desktop asks each time a conversation's engine starts, the phone once for each version of the
+  file, and the command line in the terminal. An approved `prompt-assembly.json` replaces the
+  system prompt, and scheduled tasks run unattended, in YOLO and full access only; in other modes
+  a schedule is ignored. The tasks that run are the ones approved at the start, whatever the file
+  says later.
+- MCP servers start in the folder with the engine's environment minus every variable whose name
+  contains KEY, SECRET, TOKEN, PASSWORD, CREDENTIAL or AUTH. On the desktop and the command line
+  an entry's `env` adds variables as written, and `credentials` gives a variable a secret from the
+  app's credential store, read when the server starts. The approval shows both and is bound to the
+  names, values and credential ids, never the secrets; a missing credential keeps only that server
+  from starting. The phone starts servers with the filtered environment only.
 - The terminal panel runs the user's own shells with the user's rights. The agent's
   `read_terminal` reads what is on screen and cannot type into it.
 - `debug_python` runs the folder's Python program under debugpy, and `run_wsl` runs a command in
   a WSL distribution in the open folder: both are host processes, approved per call in ASK and
-  WORKSPACE mode and refused in YOLO mode. When the project's Python has no debugpy, it is
-  installed from PyPI into the app's tools folder (not pinned by hash).
+  WORKSPACE mode and refused in YOLO mode. When the project's Python has no debugpy, a pinned
+  release is installed from PyPI into the app's tools folder with `--require-hashes`.
 - `check_page` opens a page in a headless browser of its own for each call; it is a network tool,
-  approved like the others, and its screenshot is saved under `.agent/screenshots`.
+  approved like the others, and its screenshot is saved under `.agent/screenshots`. It and the
+  `browser` tool open pages of the internet and of this computer (development servers), not private
+  networks, link-local addresses or the browser's own pages; redirects and a page's requests are
+  held to the same rule while it loads. A host that resolves to a public address at the check and a
+  private one at the load is not caught. `AGENT_WORKSPACE_BROWSER_ALLOWED_HOSTS` lists hosts of a
+  private network to open. `browser` opens no local files; `check_page` opens files of the folder
+  only, not sensitive ones, and the same holds for what such a file frames or loads.
 - Model features send code to the conversation's provider: Ctrl+K sends the selection and the
   code around it, the AI review a snapshot's diff, a commit message the diff of the files being
   committed with the repository's recent commit subjects, and the

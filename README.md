@@ -143,7 +143,11 @@ soft shadows.
 - **Expert team on code**: experts who write code get the same tools and run their tests in the
   sandbox; the lead gives them parts that can be tested on their own.
 - Workspace setup the agent follows: `AGENTS.md`, skills in `.agent/skills`, MCP servers in
-  `.agent/mcp.toml` and custom tools in `.agent/tools` — each approved before it first runs.
+  `.agent/mcp.toml` and custom tools in `.agent/tools` — each approved before it first runs. YOLO
+  mode runs their tools only for a server or tool whose entry sets `yolo = true`. An MCP server
+  gets none of the computer's secrets: its entry can set variables (`env`) and name secrets kept
+  in the app's credential store (`credentials`, stored on the Agent setup page or with
+  `agent-workspace credentials mcp-set`).
 - A managed browser for pages that need scripts, with screenshots in the conversation.
 - **Preview in the app**: web pages from answers, and pages, PDFs and pictures in the folder, open
   in a preview inside the window; other text files open in a reader, Word, Excel and PowerPoint

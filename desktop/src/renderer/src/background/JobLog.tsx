@@ -1,6 +1,7 @@
 import type { JsonValue } from '../../../shared/protocol'
 import { useOptionalI18n } from '../i18n/I18nProvider'
 import { localizeKnownStatus } from '../i18n/messages'
+import { TextInPieces } from '../markdown/SafeMarkdown'
 
 function processOutput(data: string): { stdout: string; stderr: string; exitCode: number | null } | null {
   try {
@@ -29,12 +30,12 @@ export function JobLog({ value }: { value: Record<string, JsonValue> | null }) {
     {terminalEvent && terminalOutput !== null ? <>
       {terminalExitCode !== null ? <p>{t('jobs.exitCode', {code: terminalExitCode})}</p> : null}
       {terminalReason ? <p>{terminalReason}</p> : null}
-      <pre>{terminalOutput}</pre>
+      <pre><TextInPieces text={terminalOutput} /></pre>
     </> : output ? <>
       {output.exitCode !== null ? <p>{t('jobs.exitCode', {code: output.exitCode})}</p> : null}
-      <h3>stdout</h3><pre>{output.stdout}</pre>
-      {output.stderr ? <><h3>stderr</h3><pre>{output.stderr}</pre></> : null}
-    </> : <pre>{data}</pre>}
+      <h3>stdout</h3><pre><TextInPieces text={output.stdout} /></pre>
+      {output.stderr ? <><h3>stderr</h3><pre><TextInPieces text={output.stderr} /></pre></> : null}
+    </> : <pre><TextInPieces text={data} /></pre>}
     <footer>{t('jobs.bytes', {count: String(value.bytes ?? (terminalOutput?.length ?? 0))})}{value.truncated === true ? <span role="status">{t('jobs.logTruncated')}</span> : null}</footer>
   </section>
 }

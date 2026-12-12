@@ -10,9 +10,15 @@ export type KnowledgeSessionClient = Pick<WorkbenchBridgeClient, 'knowledgeSessi
 
 /**
  * Which knowledge bases this conversation searches; the default ones until the user chooses.
- * Read again when refreshKey changes (a turn ran) and after the Knowledge page changed something.
+ * Read again when refreshKey changes (a turn ran) and after the Knowledge page changed something;
+ * nothing is read while it is not visible (the panel closed, the window hidden).
  */
-export function KnowledgeSessionSection({ sessionId, client, refreshKey = '' }: { sessionId: string | null; client?: Partial<KnowledgeSessionClient>; refreshKey?: string }) {
+export function KnowledgeSessionSection({ sessionId, client, refreshKey = '', visible = true }: {
+  sessionId: string | null
+  client?: Partial<KnowledgeSessionClient>
+  refreshKey?: string
+  visible?: boolean
+}) {
   const { t } = useOptionalI18n()
   const [selection, setSelection] = useState<KnowledgeSelection | null>(null)
   const [failed, setFailed] = useState(false)
@@ -31,13 +37,13 @@ export function KnowledgeSessionSection({ sessionId, client, refreshKey = '' }: 
   }, [client, sessionId])
 
   useEffect(() => {
-    if (!sessionId || !client?.knowledgeSession) return
+    if (!visible || !sessionId || !client?.knowledgeSession) return
     let active = true
     client.knowledgeSession(sessionId)
       .then((response) => { if (active) { setSelection(parseSelection(response.payload)); setFailed(false) } })
       .catch(() => { if (active) setFailed(true) })
     return () => { active = false }
-  }, [changes, client, refreshKey, sessionId])
+  }, [changes, client, refreshKey, sessionId, visible])
 
   if (!sessionId || !client?.knowledgeSession || (!selection && !failed)) return null
   const choose = async (collections: string[] | null): Promise<void> => {

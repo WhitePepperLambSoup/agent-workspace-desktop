@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { WorkbenchBridgeClient } from '../bridge/client'
 import { useOptionalI18n } from '../i18n/I18nProvider'
+import { TextInPieces } from '../markdown/SafeMarkdown'
 import './research-inspector.css'
 
 type ResearchClient = Pick<WorkbenchBridgeClient, 'listResearchSources' | 'readResearchSource' | 'listResearchCitations'>
@@ -269,7 +270,7 @@ export function ResearchInspectorPage({
             <button type="button" aria-pressed={sourceFormat === 'readable'} onClick={() => setSourceFormat('readable')}>{t('inspector.researchReadable')}</button>
             <button type="button" aria-pressed={sourceFormat === 'original'} onClick={() => setSourceFormat('original')}>{t('inspector.researchOriginal')}</button>
           </div> : null}
-          {sourceText ? <pre className="research-source-text" data-testid="research-source-content">{readableText && sourceFormat === 'readable' ? readableText : sourceText}</pre> : null}
+          {sourceText ? <pre className="research-source-text" data-testid="research-source-content"><TextInPieces text={readableText && sourceFormat === 'readable' ? readableText : sourceText} /></pre> : null}
           {nextText !== null ? <button type="button" className="research-more" disabled={textLoading} onClick={() => void loadText(selectedSource, nextText)}>{t('inspector.researchMoreText')}</button> : null}
         </section>
       ) : view === 'sources' ? (

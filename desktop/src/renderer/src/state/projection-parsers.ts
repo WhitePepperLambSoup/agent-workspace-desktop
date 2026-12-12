@@ -43,6 +43,57 @@ export function isModelStream(item: TimelineItem): boolean {
   return item.type === 'model.output.delta' || item.type === 'model.completed'
 }
 
+/** A long reply's (or its thoughts') whole length, when a history page held only the start. */
+export function replyTotal(item: TimelineItem): number | undefined {
+  if (item.type !== 'message.created') return undefined
+  if (item.role === 'assistant') return numberValue(item.data.contentTotal)
+  return item.role === 'reasoning' ? numberValue(item.data.reasoningTotal) : undefined
+}
+
+const REASONING_ROW = '-reasoning'
+
+/** The row of a reply's thoughts, beside the reply's own. */
+export function reasoningRowId(replyId: string): string {
+  return `${replyId}${REASONING_ROW}`
+}
+
+/** The reply whose thoughts a row holds, or null for any other row. */
+export function replyOfReasoningRow(rowId: string): string | null {
+  return rowId.endsWith(REASONING_ROW) ? rowId.slice(0, -REASONING_ROW.length) : null
+}
+
+export type SnapshotNeed = 'none' | 'turn-end' | 'now'
+
+// ToolRow reads facts out of these tools' results and arguments. A cut result is no longer JSON and
+// arguments past the display budget are dropped, so the row would lose them.
+const TOOLS_READ_FROM_RESULT = new Set(['check_page', 'delegate_tasks', 'organize_files', 'phone_task'])
+const TOOLS_READ_FROM_ARGUMENTS = new Set(['create_docx', 'edit_docx', 'create_xlsx', 'update_xlsx', 'create_pptx'])
+
+/**
+ * What an event of the open conversation still asks of the authoritative state once RuntimeHost
+ * has cut it for display. The window never reads a request's context manifest or the copy of a
+ * tool's result meant for the model. Any other tool row keeps a preview until the turn is over.
+ */
+export function snapshotNeedOfCut(type: string, payload: Record<string, JsonValue>): SnapshotNeed {
+  if (type === 'model.requested') return 'none'
+  if (type === 'message.created' && payload.role === 'tool') return 'none'
+  if (!type.startsWith('tool.')) return 'now'
+  const name = stringValue(payload.name) ?? stringValue(payload.toolName) ?? ''
+  const read = type === 'tool.settled' ? TOOLS_READ_FROM_RESULT : type === 'tool.proposed' ? TOOLS_READ_FROM_ARGUMENTS : null
+  return read?.has(name) ? 'now' : 'turn-end'
+}
+
+/** The text a model request streamed, when it holds everything a cut message kept of it. */
+export function streamedWhole(
+  timeline: TimelineItem[], requestId: string | undefined, stream: string, kept: string,
+): string | null {
+  if (!requestId) return null
+  const row = [...timeline].reverse().find((item) =>
+    isModelStream(item) && item.stream === stream && modelRequestIdFromData(item.data) === requestId && item.text.startsWith(kept),
+  )
+  return row?.text ?? null
+}
+
 function timelineCorrelation(item: TimelineItem): string | undefined {
   return item.correlationId ?? stringValue(item.data.correlationId) ??
     stringValue(item.data.turnId) ?? undefined
@@ -182,7 +233,7 @@ export function timelineFromSnapshot(value: JsonValue | undefined): TimelineItem
     return reasoning ? [
       {
         ...entry,
-        id: `${entry.id}-reasoning`,
+        id: reasoningRowId(entry.id),
         text: reasoning,
         stream: 'reasoning',
         role: 'reasoning',
@@ -202,7 +253,11 @@ export function canonicalizeTimeline(items: TimelineItem[]): TimelineItem[] {
       byId.set(item.id, item)
       continue
     }
-    const newer = (item.domainSequence ?? -1) >= (prior.domainSequence ?? -1) ? item : prior
+    // A stream the turn ended without a message for comes back as one, under the row's own id. The
+    // row takes that over, and a stale page of the stream does not take it back.
+    const newer = isModelStream(prior) && item.type === 'message.created' ? item
+      : prior.type === 'message.created' && isModelStream(item) ? prior
+        : (item.domainSequence ?? -1) >= (prior.domainSequence ?? -1) ? item : prior
     let streamChunks = newer.streamChunks
     let text = newer.text
     if (prior.type === 'model.output.delta' && item.type === 'model.output.delta' &&
@@ -215,6 +270,8 @@ export function canonicalizeTimeline(items: TimelineItem[]): TimelineItem[] {
       streamChunks = [...bySequence.values()].sort((left, right) => left.sequence - right.sequence)
       text = streamChunks.map((chunk) => chunk.text).join('')
     }
+    // A history page holds the start of a long reply: what the window has of the rest stays.
+    if (replyTotal(newer) !== undefined && prior.text.length > text.length) text = prior.text
     byId.set(item.id, {
       ...prior,
       ...newer,

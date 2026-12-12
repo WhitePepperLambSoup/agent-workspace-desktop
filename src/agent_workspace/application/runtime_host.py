@@ -20,7 +20,7 @@ from agent_workspace.application.runtime import (
     build_runtime_async,
 )
 from agent_workspace.application.tool_guards import GuardedToolHooks
-from agent_workspace.config import ProviderConfig, is_loopback_endpoint
+from agent_workspace.config import ProviderConfig, is_loopback_endpoint, self_hosted_endpoint
 from agent_workspace.core.budgets import LONG_TURN_LIMITS, TaskLimits
 from agent_workspace.core.events import Event
 from agent_workspace.core.models import (
@@ -37,6 +37,7 @@ from agent_workspace.core.models import (
     validate_image_parts,
 )
 from agent_workspace.core.session import Session
+from agent_workspace.credentials import CredentialStore
 from agent_workspace.knowledge import KnowledgeStore
 from agent_workspace.policy import (
     ApprovalResult,
@@ -57,6 +58,8 @@ _EXECUTOR_SHUTDOWN_SECONDS = 2.0
 _CONTROL_EVENT_CAPACITY = 512
 _MAX_CONTROL_EVENT_BYTES = 16 * 1024
 _MAX_CONTROL_STRING_CHARS = 4096
+# How many items of each list an approval prompt keeps, tried in turn until the call fits.
+_APPROVAL_LIST_ITEMS: tuple[int | None, ...] = (None, 100, 20, 5, 0)
 _MAX_DISPLAY_DELTA_BYTES = 64 * 1024
 _MUST_DELIVER_DISPLAY_EVENTS = frozenset(
     {
@@ -167,6 +170,7 @@ _ONCE_ONLY_APPROVAL_TOOLS = frozenset(
 # Effects the policy never grants per-session: every invocation re-asks or is
 # granted once. Kept in sync with WorkspacePolicy's grant_key=None branches so
 # the approval dialog never advertises a session scope the policy downgrades.
+# The sandbox has one exception, which the policy answers for itself.
 _ONCE_ONLY_EFFECTS = frozenset(
     {
         "delete",
@@ -242,6 +246,9 @@ class RuntimeSettings:
     tool_guards: bool = False
     # A turn may run for hours (core/budgets.py); its cost limit stays.
     long_turns: bool = False
+    # Opens the app's credential store: MCP servers then get their `env` and the credentials
+    # they name (.agent/mcp.toml). None starts them with the filtered environment only.
+    mcp_credentials: Callable[[], CredentialStore] | None = None
 
 
 @dataclass(slots=True)
@@ -335,6 +342,8 @@ class RuntimeHost(threading.Thread):
                 build_options["subagents"] = self.settings.subagents
             if self.settings.phone_jobs is not None:
                 build_options["phone_jobs"] = self.settings.phone_jobs
+            if self.settings.mcp_credentials is not None:
+                build_options["mcp_credentials"] = self.settings.mcp_credentials
             extra_tools = self.settings.extra_tools
             folder_tools = self.settings.workspace_tools
             if folder_tools is not None:
@@ -363,6 +372,17 @@ class RuntimeHost(threading.Thread):
                     event_listener=self._forward_event,
                     allow_workspace_extensions=self.settings.allow_workspace_extensions,
                     parallel_tool_calls=True,
+                    # A broken .agent file is left out and named in Agent settings, rather than
+                    # keeping the folder from opening.
+                    skip_broken_workspace_files=True,
+                    # A cloud model without a listed price counts toward the spending limit at a
+                    # cautious default; one served here or on the local network costs nothing.
+                    estimate_unlisted_cost=not self_hosted_endpoint(
+                        self.settings.provider.base_url, self.settings.provider.protocol
+                    ),
+                    # .agent/schedule.toml: cron times are this computer's local time, and the
+                    # latest trigger missed while the app was closed runs once at start.
+                    schedule_local_clock=True,
                     **build_options,
                 )
             )
@@ -397,6 +417,15 @@ class RuntimeHost(threading.Thread):
                     "session_id": self._session.id if self._session is not None else None,
                 },
             )
+            mcp = getattr(self._runtime, "mcp", None)
+            for server_id, error in (mcp.startup_failures() if mcp is not None else {}).items():
+                self._emit(
+                    "runtime.mcp_server_failed",
+                    {
+                        "server_id": server_id,
+                        "message": f"MCP server {server_id} is unavailable: {error}",
+                    },
+                )
             if self._shutdown_requested.is_set():
                 self._schedule_shutdown()
             loop.run_forever()
@@ -615,6 +644,9 @@ class RuntimeHost(threading.Thread):
         policy = self._workspace_policy()
         if policy is not None:
             policy.distrust_session(session_id)
+            # Past this turn too: the content stays in the conversation, so writing the files
+            # later conversations read as instructions keeps asking.
+            policy.remember_outside_instructions(session_id)
 
     def request_distrust(self, session_id: str) -> None:
         """Outside content reached this conversation through one of its experts."""
@@ -1061,26 +1093,51 @@ class RuntimeHost(threading.Thread):
             self._session.id if self._session is not None else self.settings.session_id or "desktop"
         )
         policy = self._workspace_policy()
+        effect = WorkspacePolicy._effect_kind(tool.side_effect)
+        # A write to an instruction file after outside content talked to the agent: the card
+        # says why it asks, and it is approved one write at a time.
+        instructions = policy is not None and policy.writes_instructions(
+            tool, arguments, session_id
+        )
         supports_session_scope = (
             tool.name not in _ONCE_ONLY_APPROVAL_TOOLS
-            and WorkspacePolicy._effect_kind(tool.side_effect) not in _ONCE_ONLY_EFFECTS
+            and (
+                effect not in _ONCE_ONLY_EFFECTS
+                or (
+                    effect == "sandboxed_process"
+                    and policy is not None
+                    and policy.grants_sandbox_for_session(arguments)
+                )
+            )
             and not (policy is not None and policy.session_distrusted(session_id))
+            and not instructions
         )
         self._approval_session_scopes[request_id] = supports_session_scope
-        approval_event = self._compact_control_event(
-            Event(
-                session_id=session_id,
-                type="approval.requested",
-                data={
-                    "request_id": request_id,
-                    "tool": tool.name,
-                    "description": tool.description,
-                    "side_effect": tool.side_effect,
-                    "arguments": approval_display_arguments(tool, arguments),
-                    "supports_session_scope": supports_session_scope,
-                },
+        # The call is shown whole when it fits; a larger one is shown with long text cut to
+        # a preview and long lists to their first items (the counts are kept), rather than
+        # being refused without the user ever seeing it.
+        for list_items in _APPROVAL_LIST_ITEMS:
+            approval_event = self._compact_control_event(
+                Event(
+                    session_id=session_id,
+                    type="approval.requested",
+                    data={
+                        "request_id": request_id,
+                        "tool": tool.name,
+                        # An extension's own description can be long; cutting it hides
+                        # nothing about the call itself.
+                        "description": tool.description[:_MAX_CONTROL_STRING_CHARS],
+                        "side_effect": tool.side_effect,
+                        "arguments": approval_display_arguments(
+                            tool, arguments, max_list_items=list_items
+                        ),
+                        "supports_session_scope": supports_session_scope,
+                        **({"note": "instruction_file"} if instructions else {}),
+                    },
+                )
             )
-        )
+            if approval_event.data.get("display_truncated") is not True:
+                break
         if approval_event.data.get("display_truncated") is True:
             self._approvals.pop(request_id, None)
             self._approval_session_scopes.pop(request_id, None)
@@ -1161,6 +1218,11 @@ class RuntimeHost(threading.Thread):
                     "tool": f"extension:{request.kind}:{request.identifier}",
                     "description": (
                         f"Allow workspace extension {request.identifier} ({request.kind})"
+                        + (
+                            "; its configuration lets YOLO mode run its tools without asking"
+                            if request.yolo
+                            else ""
+                        )
                     ),
                     "side_effect": "extension_execution",
                     "arguments": {
@@ -1169,6 +1231,13 @@ class RuntimeHost(threading.Thread):
                         "config_source": request.config_source,
                         "command": list(request.command),
                         "config_digest": request.config_digest,
+                        **({"yolo": True} if request.yolo else {}),
+                        **({"env": dict(request.environment)} if request.environment else {}),
+                        **(
+                            {"credentials": dict(request.credentials)}
+                            if request.credentials
+                            else {}
+                        ),
                     },
                     "supports_session_scope": False,
                 },

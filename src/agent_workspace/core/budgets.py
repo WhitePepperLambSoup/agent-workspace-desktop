@@ -159,6 +159,13 @@ class TaskBudget:
             raise BudgetExceededError("output token budget exhausted")
         return min(remaining, self.max_output_tokens_per_call)
 
+    def widen_output_allowance(self, ceiling: int) -> bool:
+        """Doubles what one model call may write, up to ceiling; False when it is there already."""
+        if self.max_output_tokens_per_call >= ceiling:
+            return False
+        self.max_output_tokens_per_call = min(self.max_output_tokens_per_call * 2, ceiling)
+        return True
+
     def consume_reasoning_step(self, steps: int = 1) -> None:
         if steps <= 0:
             raise ValueError("reasoning steps must be positive")

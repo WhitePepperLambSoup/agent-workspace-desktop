@@ -1,12 +1,13 @@
 import { Check, Contrast, Moon, Sun } from 'lucide-react'
 
 import {
-  APPEARANCE_PALETTES,
   type AppearancePalette,
   type AppearanceState,
   type Backdrop,
   type ColorMode,
   type GraphicsQuality,
+  choosePalette,
+  resolveAppearance,
 } from '../design/appearance'
 import type { AppearanceMode } from '../../../shared/appearance'
 import { useI18n, type I18nValue } from '../i18n/I18nProvider'
@@ -47,7 +48,17 @@ const PALETTE_LABELS: Record<AppearancePalette, MessageKey> = {
   amethyst: 'settings.appearance.palette.amethyst',
   cobalt: 'settings.appearance.palette.cobalt',
   garnet: 'settings.appearance.palette.garnet',
+  forest: 'settings.appearance.palette.forest',
+  sakura: 'settings.appearance.palette.sakura',
+  spring: 'settings.appearance.palette.spring',
+  midautumn: 'settings.appearance.palette.midautumn',
+  halloween: 'settings.appearance.palette.halloween',
+  christmas: 'settings.appearance.palette.christmas',
 }
+
+/** The plain palettes, then the themes (their own colours and a dressed studio). */
+const COLOR_PALETTES: readonly AppearancePalette[] = ['polar', 'verdigris', 'amethyst', 'cobalt', 'garnet']
+const THEME_PALETTES: readonly AppearancePalette[] = ['forest', 'sakura', 'spring', 'midautumn', 'halloween', 'christmas']
 
 function AppearanceSettingsView({
   appearance,
@@ -57,6 +68,36 @@ function AppearanceSettingsView({
 }: AppearanceSettingsProps & { i18n: I18nValue }) {
   const { t } = i18n
   const update = (patch: Partial<AppearanceState>): void => onChange({ ...appearance, ...patch })
+  const { festival, effectivePalette } = resolveAppearance(appearance)
+  const festivalShown = festival !== null && appearance.festivalSkip !== festival.key
+  const festivalName = festival ? t(PALETTE_LABELS[festival.palette]) : ''
+  const toggleFestival = (): void => {
+    if (!festival) return
+    if (festivalShown) {
+      update({ festivalSkip: festival.key })
+      return
+    }
+    const next = { ...appearance }
+    delete next.festivalSkip
+    onChange(next)
+  }
+  const paletteOption = (palette: AppearancePalette) => (
+    <button
+      key={palette}
+      type="button"
+      role="radio"
+      aria-label={t(PALETTE_LABELS[palette])}
+      aria-checked={effectivePalette === palette}
+      className="palette-option"
+      data-swatch={palette}
+      onClick={() => onChange(choosePalette(appearance, palette))}
+      title={t(PALETTE_LABELS[palette])}
+    >
+      <span className="swatch-color" />
+      <span>{t(PALETTE_LABELS[palette])}</span>
+      {effectivePalette === palette ? <Check size={13} /> : <span className="swatch-spacer" />}
+    </button>
+  )
 
   return (
     <section className="settings-section appearance-settings" aria-labelledby="appearance-heading">
@@ -163,24 +204,49 @@ function AppearanceSettingsView({
           <span>{t('settings.appearance.paletteDescription')}</span>
         </div>
         <div className="palette-swatches" role="radiogroup" aria-label={t('settings.appearance.palette')}>
-          {APPEARANCE_PALETTES.map((palette) => (
-            <button
-              key={palette}
-              type="button"
-              role="radio"
-              aria-label={t(PALETTE_LABELS[palette])}
-              aria-checked={appearance.palette === palette}
-              className="palette-option"
-              data-swatch={palette}
-              onClick={() => update({ palette })}
-              title={t(PALETTE_LABELS[palette])}
-            >
-              <span className="swatch-color" />
-              <span>{t(PALETTE_LABELS[palette])}</span>
-              {appearance.palette === palette ? <Check size={13} /> : <span className="swatch-spacer" />}
-            </button>
-          ))}
+          {COLOR_PALETTES.map(paletteOption)}
         </div>
+      </div>
+
+      <div className="settings-row palette-setting">
+        <div className="setting-label">
+          <strong>{t('settings.appearance.themes')}</strong>
+          <span>{t('settings.appearance.themesDescription')}</span>
+        </div>
+        <div className="palette-swatches" role="radiogroup" aria-label={t('settings.appearance.themes')}>
+          {THEME_PALETTES.map(paletteOption)}
+          {festival ? (
+            <div className="festival-notice" data-testid="festival-notice">
+              <span role="status">
+                {festivalShown
+                  ? t('settings.appearance.festivalUntil', {
+                    name: festivalName,
+                    date: festival.until.toLocaleDateString(i18n.locale, { month: 'long', day: 'numeric' }),
+                  })
+                  : t('settings.appearance.festivalSkipped', { name: festivalName })}
+              </span>
+              <button type="button" onClick={toggleFestival}>
+                {festivalShown ? t('settings.appearance.festivalSkip') : t('settings.appearance.festivalShow', { name: festivalName })}
+              </button>
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="settings-row compact-setting">
+        <div className="setting-label">
+          <strong>{t('settings.appearance.festivalThemes')}</strong>
+          <span>{t('settings.appearance.festivalThemesDescription')}</span>
+        </div>
+        <label className="toggle-control">
+          <input
+            type="checkbox"
+            aria-label={t('settings.appearance.festivalThemes')}
+            checked={appearance.festivalThemes !== false}
+            onChange={(event) => update({ festivalThemes: event.target.checked })}
+          />
+          <span aria-hidden="true" />
+        </label>
       </div>
 
       <div className="settings-row">

@@ -1,3 +1,6 @@
+/** How much of a message is shown. Beyond this a note says how much there is. */
+export const MESSAGE_DISPLAY_CHARS = 500_000
+
 /**
  * What a message's Markdown needs before it is parsed: models write LaTeX as \( \) and \[ \], and put
  * display formulas on one line as $$ $$, none of which remark-math reads; and a "$" that is money must
@@ -49,11 +52,60 @@ function escapeMoney(part: string): string {
   return escaped + part.slice(from)
 }
 
+// A reply on its way is shown as it came, under white-space: pre-wrap, and that is where one text node
+// costs far more than its characters: Blink keeps a table of the node's font runs for each of its lines,
+// so memory goes with lines × runs, and every run a change of font between Chinese and digits or Latin.
+// Measured on a blank page, 500,000 characters of a report with figures in it: 3.7 GB and 5 s for each
+// layout as one node; about 160 MB and 8 ms for each update in pieces of this size.
+export const STREAM_PIECE_CHARS = 4_000
+
+/**
+ * A growing text in pieces of a bounded size, to be laid out as blocks of their own so that an update
+ * touches only the last. A cut falls after a line break or a space where one is near, and looks only at
+ * the text up to the limit, so a finished piece stays the same however far the text grows. A line break
+ * at a block's end draws what it drew in the middle of one node.
+ */
+export function streamPieces(text: string, limit = STREAM_PIECE_CHARS): string[] {
+  const pieces: string[] = []
+  let from = 0
+  while (text.length - from > limit) {
+    const window = text.slice(from, from + limit)
+    const near = [window.lastIndexOf('\n'), window.lastIndexOf(' ')].find((at) => at >= limit / 2)
+    let cut = near === undefined ? limit : near + 1
+    // Never between the two halves of a character.
+    if (near === undefined && /[\uD800-\uDBFF]$/.test(window)) cut -= 1
+    pieces.push(text.slice(from, from + cut))
+    from += cut
+  }
+  if (from < text.length) pieces.push(text.slice(from))
+  return pieces
+}
+
 interface MarkdownNode {
   type: string
+  tagName?: string
   value?: string
   children?: MarkdownNode[]
   position?: unknown
+}
+
+/**
+ * The same for a finished paragraph, as adjacent text nodes: the lines come out as they were, and a very
+ * long paragraph lays out several times faster (memory is not the issue here, since it is not pre-wrap).
+ * Code keeps its one string, which the highlighter takes whole.
+ */
+export function rehypeLongTextInPieces() {
+  const visit = (node: MarkdownNode): void => {
+    if (!node.children || node.tagName === 'code' || node.tagName === 'pre') return
+    node.children = node.children.flatMap((child) => {
+      if (child.type === 'text' && (child.value?.length ?? 0) > STREAM_PIECE_CHARS) {
+        return streamPieces(child.value ?? '').map((value) => ({ type: 'text', value }))
+      }
+      visit(child)
+      return [child]
+    })
+  }
+  return visit
 }
 
 const BLOCK_PARENTS = new Set(['root', 'blockquote', 'listItem'])

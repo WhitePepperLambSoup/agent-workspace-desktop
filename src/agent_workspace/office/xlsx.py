@@ -5,6 +5,7 @@ frozen panes, filters, conditional formatting and native charts."""
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -19,7 +20,7 @@ from agent_workspace.office.ooxml import (
     relationships,
     zip_parts,
 )
-from agent_workspace.office.tables import column_index, column_letter
+from agent_workspace.office.tables import column_index, column_letter, read_xlsx
 
 _ISO_DATE = re.compile(r"(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?")
 _RANGE = re.compile(
@@ -304,11 +305,79 @@ def build(spec: dict[str, Any]) -> tuple[bytes, dict[str, Any]]:
         ("xl/styles.xml", styles.xml()),
         *parts,
     ]
-    return zip_parts(parts), {"formulas_left_to_excel": unresolved}
+    details: dict[str, Any] = {"formulas_left_to_excel": unresolved}
+    spilling = {
+        sheet.name: [
+            f"{column_letter(c)}{r + 1}"
+            for (r, c), text in sheet.formulas.items()
+            if formula.spills(text)
+        ]
+        for sheet in data
+    }
+    if any(spilling.values()):
+        # FILTER, UNIQUE, SORT … would show only their first value: the agent should know so it
+        # can use classic functions instead.
+        details["spilling_formulas_show_one_value"] = {
+            name: cells for name, cells in spilling.items() if cells
+        }
+    return zip_parts(parts), details
+
+
+def plain_formula_results(
+    sheets: list[tuple[str, list[list[Any]]]],
+) -> dict[tuple[str, int, int], Any]:
+    """What the '=...' cells of plain rows come to, keyed (sheet, row, column) from 0, where this
+    module can work it out; the others are left out (Excel works them out on opening).
+
+    For writers that store rows as they are (create_xlsx): a viewer that does not calculate (the
+    iPhone's Files preview, read_document) showed every formula cell empty. Those writers keep
+    text that looks like a date as text, so here it stays text too."""
+    data = []
+    for name, rows in sheets:
+        values: list[list[Any]] = []
+        formulas: dict[tuple[int, int], str] = {}
+        for r, row in enumerate(rows):
+            converted: list[Any] = []
+            for c, value in enumerate(row):
+                if isinstance(value, str) and value.startswith("=") and len(value) > 1:
+                    formulas[(r, c)] = value
+                    converted.append(None)
+                else:
+                    converted.append(value)
+            values.append(converted)
+        data.append(_SheetData(name, values, formulas))
+    computed, _ = _compute(data, dates=False)
+    return computed
+
+
+def workbook_formula_results(data: bytes) -> dict[tuple[str, int, int], Any]:
+    """What the formulas of a saved workbook come to, keyed (sheet, row, column) from 0, where
+    this module can work it out from the cells as they are now.
+
+    For update_xlsx: the formulas it writes were stored without a result and the ones it leaves
+    kept results of the old cells, so a viewer that does not calculate showed empty or stale
+    values where create_xlsx shows the right ones."""
+    sheets = read_xlsx(data)
+    computed, _ = _compute([_SheetData(sheet.name, sheet.rows, sheet.formulas) for sheet in sheets])
+    return computed
+
+
+def cached_value(result: Any) -> tuple[str, str]:
+    """The cell type attribute and <v> element that store a formula's result next to it, or two
+    empty strings for a result that cannot be stored."""
+    if isinstance(result, bool):
+        return ' t="b"', f"<v>{int(result)}</v>"
+    if isinstance(result, int | float):
+        if isinstance(result, float) and not math.isfinite(result):
+            return "", ""
+        return "", f"<v>{result!r}</v>"
+    if isinstance(result, str):
+        return ' t="str"', f"<v>{escape_text(result)}</v>"
+    return "", ""
 
 
 def _compute(
-    data: list[_SheetData],
+    data: list[_SheetData], *, dates: bool = True
 ) -> tuple[dict[tuple[str, int, int], Any], dict[str, list[str]]]:
     by_name = {sheet.name: sheet for sheet in data}
     values: dict[tuple[str, int, int], Any] = {}
@@ -339,7 +408,7 @@ def _compute(
                     active.discard(key)
             return values[key]
         if row < len(sheet.values) and column < len(sheet.values[row]):
-            return _normalize(sheet.values[row][column])
+            return _normalize(sheet.values[row][column], dates)
         return None
 
     unresolved: dict[str, list[str]] = {}
@@ -347,13 +416,23 @@ def _compute(
         for row, column in sheet.formulas:
             try:
                 get(sheet.name, row, column, sheet.name)
-            except (formula.Unsupported, RecursionError, ValueError, TypeError, OverflowError):
+            except (
+                formula.Unsupported,
+                RecursionError,
+                ValueError,
+                TypeError,
+                OverflowError,
+                IndexError,
+            ):
                 unresolved.setdefault(sheet.name, []).append(f"{column_letter(column)}{row + 1}")
     return values, unresolved
 
 
-def _normalize(value: Any) -> Any:
-    if isinstance(value, str):
+def _normalize(value: Any, dates: bool = True) -> Any:
+    if value == "":
+        # Written as an empty cell, so formulas see it the way Excel does (A1=0 is TRUE).
+        return None
+    if dates and isinstance(value, str):
         match = _ISO_DATE.fullmatch(value.strip())
         if match:
             return excel_serial(_iso(match))
@@ -424,7 +503,7 @@ def _sheet_xml(
             style_attribute = f' s="{style}"' if style else ""
             if formula_text is not None:
                 result = computed.get((sheet.name, r, c))
-                body = f"<f>{escape_text(formula_text[1:])}</f>"
+                body = f"<f>{escape_text(formula.stored(formula_text))}</f>"
                 if isinstance(result, bool):
                     cells.append(
                         f'<c r="{reference}"{style_attribute} t="b">{body}<v>{int(result)}</v></c>'
@@ -535,7 +614,7 @@ def _conditional_xml(rules: list[dict[str, Any]], styles: _Styles) -> str:
                 f'<cfRule type="duplicateValues" dxfId="{styles.dxf(fill)}" priority="{priority}"/>'
             )
         elif kind == "formula":
-            body = f'<cfRule type="expression" dxfId="{styles.dxf(fill)}" priority="{priority}"><formula>{escape_text(str(rule.get("formula", "")).lstrip("="))}</formula></cfRule>'
+            body = f'<cfRule type="expression" dxfId="{styles.dxf(fill)}" priority="{priority}"><formula>{escape_text(formula.stored(str(rule.get("formula", "")).lstrip("=")))}</formula></cfRule>'
         elif kind == "color_scale":
             low, high = (
                 _rgb(str(rule.get("low") or "F8696B")),

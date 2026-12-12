@@ -144,6 +144,7 @@
 .reasoning-block summary { cursor: pointer; display: block; max-width: 100%; padding: 4px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 1.35; }
 .reasoning-content { min-width: 0; max-width: 100%; padding-left: 8px; }
 .markdown-streaming { white-space: pre-wrap; word-break: break-word; }
+.text-piece { display: block; }
 
 .markdown-body { min-width: 0; padding: 10px 12px; color: var(--text); background: var(--reading); border: 1px solid var(--divider); border-radius: 6px; line-height: 1.58; overflow-wrap: anywhere; }
 .markdown-body > :first-child { margin-top: 0; }
@@ -187,6 +188,7 @@
 .markdown-body code { font-family: var(--font-mono); }
 .markdown-link { display: inline; padding: 0; color: var(--accent); border: 0; background: transparent; text-decoration: underline; cursor: pointer; }
 .remote-image-placeholder, .truncation-note { display: inline-flex; padding: 3px 6px; color: var(--text-muted); background: var(--input); border: 1px solid var(--divider); border-radius: 4px; font-size: 10px; }
+.markdown-body .markdown-truncation-note { margin: 12px 0 0; padding: 6px 10px; color: var(--text-muted); background: var(--input); border: 1px solid var(--divider); border-radius: 4px; font-size: 12px; }
 .katex-display { max-width: 100%; overflow-x: auto; overflow-y: hidden; }
 
 .tool-row, .diff-block { color: var(--text); background: var(--reading); border: 1px solid var(--divider); border-radius: 6px; }
@@ -306,6 +308,15 @@
 [data-swatch="amethyst"] .swatch-color { background: #9b75bb; }
 [data-swatch="cobalt"] .swatch-color { background: #4f8fd0; }
 [data-swatch="garnet"] .swatch-color { background: #bd5368; }
+[data-swatch="forest"] .swatch-color { background: linear-gradient(135deg, #f6d276, #8fdba6 45%, #2e7d4f 75%, #b5603e); }
+[data-swatch="sakura"] .swatch-color { background: linear-gradient(135deg, #bfe1ff, #ffd3e2 40%, #e07aa4 70%, #93b36e); }
+[data-swatch="spring"] .swatch-color { background: linear-gradient(135deg, #d8302a 58%, #f2c35a 58%); }
+[data-swatch="midautumn"] .swatch-color { background: radial-gradient(circle at 64% 38%, #f6d27a 30%, #2c3466 32%); }
+[data-swatch="halloween"] .swatch-color { background: linear-gradient(135deg, #ff9a4a 52%, #4f2c5c 52%); }
+[data-swatch="christmas"] .swatch-color { background: linear-gradient(135deg, #c8343a 50%, #2a6a48 50%); }
+.festival-notice { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 10px; border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--divider)); border-radius: 6px; background: var(--accent-soft); color: var(--text); font-size: 12px; }
+.festival-notice > button { flex: none; height: 26px; padding: 0 10px; border: 1px solid var(--divider); border-radius: 5px; background: var(--input); color: var(--text); font: inherit; cursor: pointer; }
+.festival-notice > button:hover { border-color: color-mix(in srgb, var(--accent) 58%, var(--divider)); }
 .settings-row input[type="range"] { width: 100%; accent-color: var(--accent); }
 .compact-setting { min-height: 62px; }
 .toggle-control { justify-self: end; position: relative; width: 34px; height: 20px; }
@@ -1696,6 +1707,7 @@
 .tool-row-subagents code { color: var(--faint); font-size: 10px; }
 
 .approval-shelf .approval-subagent { color: var(--accent); font-size: 10px; }
+.approval-shelf .approval-note { color: var(--danger); font-size: 11px; }
 
 .composer-plan-toggle[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
 .composer-plan-chip { color: var(--accent); }
@@ -1728,6 +1740,11 @@
 .approval-plan li { margin: 2px 0; overflow-wrap: anywhere; }
 .approval-plan em { margin-right: 6px; font-style: normal; color: var(--text); }
 .approval-plan code, .file-batch code, .tool-row-files code { font-size: 10px; }
+.approval-extension { display: grid; gap: 2px; font-size: 11px; color: var(--text-muted); }
+.approval-extension ul { max-height: 120px; margin: 0; padding: 0; overflow: auto; list-style: none; }
+.approval-extension li { margin: 2px 0; overflow-wrap: anywhere; }
+.approval-extension code { font-size: 10px; color: var(--text); }
+.approval-extension em { font-style: normal; }
 
 .tool-row-files strong { max-width: 45%; }
 .tool-row-files code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

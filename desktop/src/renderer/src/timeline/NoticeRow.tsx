@@ -1,4 +1,4 @@
-import { CircleAlert, GitBranch, GitCompare, ShieldAlert } from 'lucide-react'
+import { CircleAlert, Gauge, GitBranch, GitCompare, ShieldAlert } from 'lucide-react'
 
 import { useOptionalI18n } from '../i18n/I18nProvider'
 import { FAILURE_KEYS, failureKind, type FailureKind } from './turn-failure'
@@ -43,6 +43,15 @@ export function NoticeRow({ entry, actions }: { entry: NoticeEntry; actions?: No
             </details>
           ) : null}
         </div>
+      </div>
+    )
+  }
+  if (entry.kind === 'budget') {
+    // Under a complete reply: the turn ended there because its budget ran out.
+    return (
+      <div className="timeline-notice" data-kind="budget" role="note">
+        <Gauge size={12} aria-hidden="true" />
+        <div className="timeline-notice-body"><span>{t('notice.budgetExhausted')}</span></div>
       </div>
     )
   }

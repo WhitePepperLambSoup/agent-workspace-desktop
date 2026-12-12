@@ -14,6 +14,8 @@ from typing import Any, Protocol
 from agent_workspace.config import default_data_dir, provider_origin
 
 CREDENTIAL_NAMESPACE = "AgentWorkspace/provider-credential/v1"
+# Secrets an MCP server is given (`credentials` in .agent/mcp.toml), by an id of the user's choice.
+MCP_CREDENTIAL_NAMESPACE = "AgentWorkspace/mcp-credential/v1"
 
 _CRED_TYPE_GENERIC = 1
 _CRED_PERSIST_LOCAL_MACHINE = 2
@@ -53,7 +55,7 @@ class MemoryCredentialStore:
         self._credentials.pop(target, None)
 
 
-def credential_target(provider_id: str, base_url: str) -> str:
+def credential_target(provider_id: str, base_url: str, *, check_transport: bool = True) -> str:
     """Build a stable credential target scoped to a provider and endpoint origin."""
 
     if not isinstance(provider_id, str) or _PROVIDER_ID_PATTERN.fullmatch(provider_id) is None:
@@ -61,12 +63,20 @@ def credential_target(provider_id: str, base_url: str) -> str:
     if not isinstance(base_url, str):
         raise ValueError("provider base URL must be a string")
 
-    scheme, hostname, port = provider_origin(base_url)
+    scheme, hostname, port = provider_origin(base_url, check_transport=check_transport)
     hostname = _normalize_hostname(hostname)
     origin_hostname = f"[{hostname}]" if ":" in hostname else hostname
     origin = f"{scheme}://{origin_hostname}:{port}"
     origin_hash = hashlib.sha256(origin.encode("utf-8")).hexdigest()
     return f"{CREDENTIAL_NAMESPACE}/{provider_id}/{origin_hash}"
+
+
+def mcp_credential_target(credential_id: str) -> str:
+    """Where the credential an MCP server names by ``credential_id`` is stored."""
+
+    if not isinstance(credential_id, str) or _PROVIDER_ID_PATTERN.fullmatch(credential_id) is None:
+        raise ValueError("credential id must be lowercase ASCII letters, digits, '.', '_' or '-'")
+    return f"{MCP_CREDENTIAL_NAMESPACE}/{credential_id}"
 
 
 def _normalize_hostname(hostname: str) -> str:

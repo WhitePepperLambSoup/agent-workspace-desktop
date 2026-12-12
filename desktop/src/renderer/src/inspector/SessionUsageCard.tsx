@@ -11,6 +11,8 @@ export interface SessionUsage {
   estimated: boolean
   costUsd: number
   priced: boolean
+  /** Part of the cost is at the cautious default price for a model without a list price. */
+  unlisted: boolean
   models: string[]
 }
 
@@ -27,15 +29,17 @@ function parseUsage(payload: unknown): SessionUsage | null {
     costUsd: value.costUsd as number,
     estimated: value.estimated === true,
     priced: value.priced === true,
+    unlisted: value.unlisted === true,
     models: Array.isArray(value.models) ? value.models.filter((model): model is string => typeof model === 'string') : [],
   }
 }
 
 /** Token totals and the estimated price for the selected session. */
-export function SessionUsageCard({ sessionId, client, refreshKey }: {
+export function SessionUsageCard({ sessionId, client, refreshKey, visible = true }: {
   sessionId: string | null
   client?: Partial<Pick<WorkbenchBridgeClient, 'getSessionUsage'>>
   refreshKey: string
+  visible?: boolean
 }) {
   const { locale, t } = useOptionalI18n()
   const [usage, setUsage] = useState<SessionUsage | null>(null)
@@ -44,7 +48,7 @@ export function SessionUsageCard({ sessionId, client, refreshKey }: {
   useEffect(() => { setUsage(null) }, [sessionId])
 
   useEffect(() => {
-    if (!sessionId || !client?.getSessionUsage) return
+    if (!visible || !sessionId || !client?.getSessionUsage) return
     let active = true
     client.getSessionUsage(sessionId)
       .then((response) => {
@@ -54,12 +58,12 @@ export function SessionUsageCard({ sessionId, client, refreshKey }: {
       })
       .catch(() => { if (active) setFailed(true) })
     return () => { active = false }
-  }, [client, sessionId, refreshKey])
+  }, [client, sessionId, refreshKey, visible])
 
   if (!sessionId || !client?.getSessionUsage) return null
   const tokens = new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 })
   const cost = usage && usage.priced
-    ? `${usage.estimated ? '≈ ' : ''}${new Intl.NumberFormat(locale, { style: 'currency', currency: 'USD', minimumFractionDigits: usage.costUsd < 0.01 ? 4 : 2, maximumFractionDigits: 4 }).format(usage.costUsd)}`
+    ? `${usage.estimated || usage.unlisted ? '≈ ' : ''}${new Intl.NumberFormat(locale, { style: 'currency', currency: 'USD', minimumFractionDigits: usage.costUsd < 0.01 ? 4 : 2, maximumFractionDigits: 4 }).format(usage.costUsd)}${usage.unlisted ? ` · ${t('cost.unlistedMark')}` : ''}`
     : t('inspector.usage.unpriced')
 
   return (
@@ -76,6 +80,7 @@ export function SessionUsageCard({ sessionId, client, refreshKey }: {
             <div className="session-usage-cost"><dt>{t('inspector.usage.cost')}</dt><dd>{cost}</dd></div>
           </dl>
           {usage.estimated || usage.priced ? <p className="session-usage-note">{t(usage.estimated ? 'inspector.usage.estimatedNote' : 'inspector.usage.listPriceNote')}</p> : null}
+          {usage.priced && usage.unlisted ? <p className="session-usage-note">{t('cost.unlistedNote')}</p> : null}
         </>
       ) : !failed ? <p className="route-note" role="status">{t('inspector.usage.loading')}</p> : null}
     </section>

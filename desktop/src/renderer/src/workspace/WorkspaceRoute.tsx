@@ -104,7 +104,7 @@ type WorkspaceClient = Pick<
   Partial<
     Pick<
       WorkbenchBridgeClient,
-      'getWorkspaceFilesTree' | 'readWorkspaceFile' | 'writeWorkspaceFile' | 'listMemories' | 'updateMemory' | 'deleteMemory' | 'inspectAgentSetup' | 'listFileBatches' | 'undoFileBatch'
+      'getWorkspaceFilesTree' | 'readWorkspaceFile' | 'writeWorkspaceFile' | 'listMemories' | 'updateMemory' | 'deleteMemory' | 'inspectAgentSetup' | 'setMcpCredential' | 'deleteMcpCredential' | 'listFileBatches' | 'undoFileBatch'
       | 'deviceLinkStatus' | 'sendToPhone' | 'createLatexDocument'
       | 'codeDiagnostics' | 'codeDefinition' | 'codeHover' | 'rewriteCode' | 'completeCode' | 'startTurn'
     >

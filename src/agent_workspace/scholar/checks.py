@@ -3,8 +3,9 @@
 
 Each reference is looked up by its DOI, arXiv id or PMID, or by its text; the record found is
 compared with what the reference claims (title, first author, year), and checked for a retraction.
-A DOI that leads to a different paper, a reference no database knows, and a retracted paper are
-the usual signs of a reference that was mistyped or made up.
+A DOI that does not exist or leads to a different paper, and a retracted paper, are the usual signs
+of a reference that was mistyped or made up. A reference found by no database is only unconfirmed:
+a search by text misses real works that a DOI finds.
 """
 
 from __future__ import annotations
@@ -171,13 +172,39 @@ def check_reference(reference: Reference, fetch: Fetcher, timeout: int) -> dict[
     identifier = _identifiers(reference)
     found: Work | None = None
     problems: list[str] = []
+    registered = False
     try:
         if identifier is not None:
             found = sources.lookup(*identifier, fetch=fetch, timeout=timeout)
             if found is None and identifier[0] == "doi":
-                problems.append(f"the DOI {identifier[1]} does not exist")
+                # Not in Crossref or OpenAlex is not the same as not existing: doi.org knows.
+                known = sources.doi_registered(identifier[1], fetch, timeout)
+                registered = known is True
+                if known is False:
+                    problems.append(f"the DOI {identifier[1]} does not exist")
+                elif known:
+                    problems.append(
+                        f"the DOI {identifier[1]} is registered, but not with Crossref or "
+                        "OpenAlex, so its record cannot be checked here"
+                    )
+                else:
+                    problems.append(
+                        f"the DOI {identifier[1]} is in neither Crossref nor OpenAlex, and "
+                        "doi.org could not be asked"
+                    )
         if found is None:
-            by_text = sources.lookup("query", _query_text(reference), fetch=fetch, timeout=timeout)
+            try:
+                by_text = sources.lookup(
+                    "query", _query_text(reference), fetch=fetch, timeout=timeout
+                )
+            except sources.IncompleteSearch as exc:
+                report["status"] = "unverifiable"
+                report["problems"] = [
+                    *problems,
+                    "not found, but not every database could be asked "
+                    f"({str(exc)[:200]}); check again later, or add its DOI",
+                ]
+                return report
             if by_text is not None:
                 found = by_text
                 if (
@@ -191,11 +218,18 @@ def check_reference(reference: Reference, fetch: Fetcher, timeout: int) -> dict[
         report.update(status="error", problems=[f"the databases could not be reached: {exc}"[:300]])
         return report
     if found is None:
-        report["status"] = "unverifiable" if cjk else "not_found"
+        report["status"] = "unverifiable" if cjk or registered else "not_found"
         report["problems"] = problems or (
             ["Chinese databases (CNKI, Wanfang) cannot be searched here; check it there"]
             if cjk
-            else ["no database knows this work; it may be mistyped or made up"]
+            else [
+                # Not "may be made up": a real paper cited without a DOI, in a form the databases
+                # match poorly, came back like this (the in-app self-check, 2026-12-12), and the
+                # model told the user it might be fabricated.
+                "not confirmed: Crossref and OpenAlex found no work matching this text. That "
+                "alone does not mean it does not exist; check the title, authors and year, or "
+                "add its DOI and check again"
+            ]
         )
         return report
     problems.extend(compare(reference, found))

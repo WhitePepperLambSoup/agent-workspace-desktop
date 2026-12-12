@@ -46,6 +46,10 @@ _unreachable_since: dict[str, float] = {}
 type Fetcher = Callable[[str, int], str]
 
 
+class IncompleteSearch(ToolError):
+    """A search by text found nothing, but not every database could be asked."""
+
+
 def _fetch(url: str, timeout_seconds: int) -> str:
     """The body of a public HTTPS response (JSON or XML)."""
     response = json.loads(
@@ -335,6 +339,21 @@ def crossref_lookup(doi: str, fetch: Fetcher, timeout: int) -> Work | None:
         raise
     message = document.get("message")
     return crossref_work(message) if isinstance(message, dict) else None
+
+
+def doi_registered(doi: str, fetch: Fetcher, timeout: int) -> bool | None:
+    """Whether doi.org knows the DOI, or None when it could not be asked. Crossref holds only the
+    DOIs it registered: those of DataCite, mEDRA, JaLC or ISTIC (most Chinese journals) are
+    missing there, and OpenAlex does not have all of them either."""
+    try:
+        document = json.loads(fetch(f"https://doi.org/api/handles/{quote(doi, safe='/')}", timeout))
+    except ToolError as exc:
+        return False if "status 404" in str(exc) else None
+    except ValueError:
+        return None
+    if not isinstance(document, dict):
+        return None
+    return document.get("responseCode") == 1
 
 
 def crossref_match(citation: str, fetch: Fetcher, timeout: int, rows: int = 3) -> list[Work]:
@@ -731,8 +750,10 @@ def lookup(kind: str, value: str, *, fetch: Fetcher = _fetch, timeout: int = 20)
     """One work by identifier, filled in from the databases that know it."""
     found: list[Work] = []
     errors: list[str] = []
+    asked: list[str] = []
 
     def attempt(call: Callable[[], Work | list[Work] | None], source: str) -> None:
+        asked.append(source)
         try:
             value = call()
         except (
@@ -774,8 +795,15 @@ def lookup(kind: str, value: str, *, fetch: Fetcher = _fetch, timeout: int = 20)
         if best is not None:
             found.append(best)
     if not found:
-        if errors and len(errors) >= 1 and kind != "query":
+        # A search by text that no database answered found nothing either: check_references
+        # called every such reference "not_found, may be made up" when the network was down.
+        if errors and (kind != "query" or len(errors) == len(asked)):
             raise ToolError("; ".join(errors))
+        if kind == "query" and any(error.startswith("crossref:") for error in errors):
+            # Nor when Crossref did not answer: OpenAlex's first few hits for a whole citation
+            # often miss a famous paper that Crossref's match finds at once (LeCun, Bengio and
+            # Hinton's "Deep learning", cited without its DOI, was called made up).
+            raise IncompleteSearch("; ".join(errors))
         return None
     merged = merge_works([found])
     return merged[0] if merged else None
@@ -820,6 +848,7 @@ def _contained_ratio(title: str, text: str) -> float:
 __all__ = [
     "DEFAULT_SOURCES",
     "SOURCES",
+    "IncompleteSearch",
     "SearchFilters",
     "SourceResult",
     "best_match",

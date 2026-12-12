@@ -55,7 +55,7 @@ import { localizeKnownStatus, translate } from '../i18n/messages'
 import type { MessageKey } from '../i18n/messages'
 import type { ResourceCapability } from '../markdown/resource-policy'
 import { createWorkbenchStore, type WorkbenchState } from '../state/workbench-store'
-import { filterCanonicalStreams } from '../state/projection-parsers'
+import { filterCanonicalStreams, replyTotal } from '../state/projection-parsers'
 import { ApprovalShelf } from '../timeline/ApprovalShelf'
 import { approvalItems } from '../timeline/approval-items'
 import { SubagentStrip } from '../timeline/SubagentStrip'
@@ -199,6 +199,11 @@ function timelineEntries(timeline: WorkbenchState['timeline'], tx: (text: string
       })
       continue
     }
+    if (item.type === 'turn.completed') {
+      // A complete reply whose turn ended because the token or cost budget ran out.
+      if (item.data.budgetExhausted === true) entries.push({ id: item.id, type: 'notice', kind: 'budget' })
+      continue
+    }
     if (item.type === 'content.untrusted') {
       entries.push({
         id: item.id,
@@ -233,12 +238,14 @@ function timelineEntries(timeline: WorkbenchState['timeline'], tx: (text: string
       : undefined
     const role = item.role ?? (item.stream === 'reasoning' ? 'reasoning' : item.type === 'message.created' ? 'user' : 'assistant')
     const origin = role === 'user' ? phoneOrigin(item.data.origin) : null
+    const fullLength = replyTotal(item)
     entries.push({
       id: item.id,
       type: 'message',
       role,
       text: item.text,
       open: item.open,
+      ...(fullLength !== undefined && fullLength > item.text.length ? { fullLength } : {}),
       resources,
       ...(role === 'user' && item.type === 'message.created'
         ? { forkable: item.data.inputId === undefined && item.data.inputState === undefined && !item.id.startsWith('wire-') }
@@ -837,7 +844,7 @@ function ConversationSurface({
       if (expectedUsd === null || highUsd === null) return null
       return {
         expectedUsd, highUsd, calls: number(payload.calls) ?? 0, cacheRatio: number(payload.cacheRatio) ?? 0,
-        fromHistory: payload.fromHistory === true,
+        fromHistory: payload.fromHistory === true, unlisted: payload.unlisted === true,
       }
     }
     : undefined, [client, selectedSessionId])
@@ -1791,6 +1798,7 @@ export function Workbench({ appearance, nativeStatus, onAppearanceChange, client
       <ErrorBoundary where="inspector" fallback={(_error, retry) => <PanelCrash className="inspector glass-surface" retry={retry} />}>
         <Inspector
           open={inspectorOpen}
+          covered={studioBackdrop && studioView === 'on'}
           reference={referenceMode}
           drawer={drawer.narrow}
           drawerRef={(element) => drawer.register('inspector', element)}

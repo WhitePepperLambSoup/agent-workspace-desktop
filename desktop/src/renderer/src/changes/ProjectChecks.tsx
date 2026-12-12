@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { JsonValue } from '../../../shared/protocol'
 import type { WorkbenchBridgeClient } from '../bridge/client'
 import { useOptionalI18n } from '../i18n/I18nProvider'
+import { TextInPieces } from '../markdown/SafeMarkdown'
 import { checkResultsFrom, workspacePathKey, type CheckResultView, type WorkbenchState } from '../state/workbench-store'
 
 export type ProjectClient = Pick<WorkbenchBridgeClient, 'projectSettings' | 'saveProjectSettings' | 'trustProjectSettings' | 'runProjectChecks'>
@@ -209,7 +210,7 @@ export function ProjectChecks({ state, client }: { state: WorkbenchState; client
                     <span>{outcome}</span>
                     <span className="checks-seconds">{t('checks.seconds', { seconds: result.seconds.toFixed(1) })}</span>
                   </button>
-                  {expanded ? <pre className="checks-output">{result.output || t('checks.noOutput')}</pre> : null}
+                  {expanded ? <pre className="checks-output"><TextInPieces text={result.output || t('checks.noOutput')} /></pre> : null}
                 </li>
               )
             })}

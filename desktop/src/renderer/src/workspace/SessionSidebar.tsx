@@ -69,10 +69,16 @@ export function SessionSidebar({ open, onClose, state, client, drawer, drawerRef
     }
   }, [client])
 
+  // A turn starting or ending moves its conversation in the list, open or not. Sub-agents have no row.
+  const workingSessions = sessions.flatMap((session) => {
+    const turn = state.runtime.activeSessions?.[session.id]?.activeTurn
+    return turn ? [`${session.id}:${turn}`] : []
+  }).sort().join()
+
   useEffect(() => {
     if (!open || !state.runtime.epoch || state.runtime.stale) return
     void refreshDirectory()
-  }, [open, state.runtime.epoch, state.runtime.stale, state.bootstrapVersion, state.selectedSession?.id, currentPath, refreshDirectory])
+  }, [open, state.runtime.epoch, state.runtime.stale, state.bootstrapVersion, state.selectedSession?.id, currentPath, workingSessions, refreshDirectory])
 
   const createSession = async (path = currentPath): Promise<void> => {
     if (!client || creating) return

@@ -34,9 +34,12 @@ export function money(usd: number, locale: string, estimated: boolean): string {
 export function costText(cost: StationCost | null, t: Translate, locale: string): string | null {
   if (!cost) return null
   if (!cost.priced) return t('places.control.costUnpriced')
-  return cost.team > 0
-    ? t('places.control.costTeam', { cost: money(cost.usd, locale, cost.estimated), team: money(cost.team, locale, cost.estimated) })
-    : t('places.control.cost', { cost: money(cost.usd, locale, cost.estimated) })
+  // A figure from the cautious default price says so.
+  const estimated = cost.estimated || cost.unlisted === true
+  const text = cost.team > 0
+    ? t('places.control.costTeam', { cost: money(cost.usd, locale, estimated), team: money(cost.team, locale, estimated) })
+    : t('places.control.cost', { cost: money(cost.usd, locale, estimated) })
+  return cost.unlisted ? `${text} · ${t('cost.unlistedMark')}` : text
 }
 
 export function stationTitle(station: ControlStation, t: Translate): string {
@@ -101,10 +104,12 @@ export function controlView(
 /** The room in a line: how many are at work, the questions waiting, the jobs running, the cost. */
 export function controlSummary(model: ControlModel, t: Translate, locale: string): { title: string; detail: string } {
   const working = model.stations.filter((station) => station.state !== 'done' && station.state !== 'stopped').length + model.more
+  const unlisted = model.stations.some((station) => station.cost?.priced && station.cost.unlisted)
   return {
     title: working > 0 ? t('places.control.summary', { count: working }) : t('places.control.summaryNone'),
     detail: t('places.control.summaryDetail', { approvals: model.approvals, jobs: model.jobs.running })
-      + (model.costUsd !== null ? ` · ${t('places.control.cost', { cost: money(model.costUsd, locale, false) })}` : ''),
+      + (model.costUsd !== null ? ` · ${t('places.control.cost', { cost: money(model.costUsd, locale, unlisted) })}` : '')
+      + (model.costUsd !== null && unlisted ? ` · ${t('cost.unlistedMark')}` : ''),
   }
 }
 
@@ -119,6 +124,7 @@ export function stationCosts(payload: Record<string, JsonValue> | undefined): Ma
       team: typeof item.teamCostUsd === 'number' ? item.teamCostUsd : 0,
       priced: item.priced === true,
       estimated: item.estimated === true,
+      unlisted: item.unlisted === true,
     })
   }
   return costs

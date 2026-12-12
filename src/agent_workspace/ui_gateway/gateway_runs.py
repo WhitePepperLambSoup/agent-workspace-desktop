@@ -122,7 +122,8 @@ class RunCommands(GatewayState):
         self._require_configured()
         self._require_payload(command, set(), optional={"sessionId"})
         self._require_selected_session(command.session_id)
-        assert command.session_id is not None
+        if command.session_id is None:
+            raise GatewayError("invalid_session")
         session_id = command.session_id
         payload_session = command.payload.get("sessionId")
         if payload_session is not None and payload_session != session_id:
@@ -162,7 +163,8 @@ class RunCommands(GatewayState):
         self._require_configured()
         self._require_payload(command, {"content"}, optional={"sessionId", "status", "position"})
         self._require_selected_session(command.session_id)
-        assert command.session_id is not None
+        if command.session_id is None:
+            raise GatewayError("invalid_session")
         session_id = command.session_id
         payload_session = command.payload.get("sessionId")
         if payload_session is not None and payload_session != session_id:
@@ -234,7 +236,8 @@ class RunCommands(GatewayState):
             optional={"sessionId", "content", "status", "position"},
         )
         self._require_selected_session(command.session_id)
-        assert command.session_id is not None
+        if command.session_id is None:
+            raise GatewayError("invalid_session")
         session_id = command.session_id
         payload_session = command.payload.get("sessionId")
         if payload_session is not None and payload_session != session_id:
@@ -316,7 +319,8 @@ class RunCommands(GatewayState):
         self._require_configured()
         self._require_payload(command, {"taskId"}, optional={"sessionId"})
         self._require_selected_session(command.session_id)
-        assert command.session_id is not None
+        if command.session_id is None:
+            raise GatewayError("invalid_session")
         session_id = command.session_id
         payload_session = command.payload.get("sessionId")
         if payload_session is not None and payload_session != session_id:
@@ -353,16 +357,23 @@ class RunCommands(GatewayState):
         )
 
     def _control_service(self) -> AgentControlService:
-        if self._workspace is None:
+        workspace = self._workspace
+        if workspace is None:
             raise GatewayError("runtime_unconfigured")
-        service = self._agent_control
-        if service is None:
+        with self._lock:
+            service = self._agent_control
             try:
-                service = AgentControlService(self._database)
-                service.recover_interrupted_runs(self._workspace)
+                if service is None:
+                    service = AgentControlService(self._database)
+                    self._agent_control = service
+                # Runs a folder had going when the app last stopped are marked interrupted the
+                # first time that folder is used, and only then: by a later visit its runs may
+                # be running here.
+                if workspace not in self._runs_recovered_in:
+                    service.recover_interrupted_runs(workspace)
+                    self._runs_recovered_in.add(workspace)
             except (OSError, sqlite3.DatabaseError, RuntimeError):
                 raise GatewayError("storage_unavailable") from None
-            self._agent_control = service
         return service
 
     @staticmethod
@@ -763,6 +774,7 @@ class RunCommands(GatewayState):
                         tool_hooks=self._coding.hooks,
                         tool_guards=True,
                         long_turns=True,
+                        mcp_credentials=self._mcp_credentials,
                     )
                 )
                 entry = _RunHostEntry(
@@ -2455,6 +2467,7 @@ class RunCommands(GatewayState):
                             "supports_session_scope": approval_payload.get("supportsSessionScope")
                             is True,
                             "subagent": delegation.title,
+                            "note": approval_payload.get("note"),
                         },
                     )
                 )

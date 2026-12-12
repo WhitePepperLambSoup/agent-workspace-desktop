@@ -106,6 +106,8 @@ export interface CostEstimate {
   calls: number
   cacheRatio: number
   fromHistory: boolean
+  /** The model has no list price: the figures come from the cautious default price. */
+  unlisted?: boolean
 }
 
 const COST_ESTIMATE_DELAY_MS = 700
@@ -182,6 +184,7 @@ export function Composer({
   const mounted = useRef(true)
   currentScope.current = scope
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const toolMenuRef = useRef<HTMLDetailsElement>(null)
   const invokeRef = useRef(invoke)
   invokeRef.current = invoke
   const listboxId = useId()
@@ -261,11 +264,15 @@ export function Composer({
   }, [estimateCost, estimateWanted, typedChars, scope])
   const costText = estimateWanted && costEstimate
     ? translate(locale, 'composer.costEstimate', { expected: money(costEstimate.expectedUsd), high: money(costEstimate.highUsd) })
+      + (costEstimate.unlisted ? ` · ${translate(locale, 'cost.unlistedMark')}` : '')
     : null
   const costDetail = costText && costEstimate
-    ? costEstimate.fromHistory
-      ? translate(locale, 'composer.costEstimateDetail', { calls: String(costEstimate.calls), cache: String(Math.round(costEstimate.cacheRatio * 100)) })
-      : translate(locale, 'composer.costEstimateTypical')
+    ? [
+      costEstimate.fromHistory
+        ? translate(locale, 'composer.costEstimateDetail', { calls: String(costEstimate.calls), cache: String(Math.round(costEstimate.cacheRatio * 100)) })
+        : translate(locale, 'composer.costEstimateTypical'),
+      ...(costEstimate.unlisted ? [translate(locale, 'cost.unlistedNote')] : []),
+    ].join(' ')
     : undefined
   const statusText = importing
     ? translate(locale, 'composer.importingAttachments')
@@ -343,7 +350,30 @@ export function Composer({
   useEffect(() => {
     setHistoryIndex(null)
     setDismissedDraft(null)
+    toolMenuRef.current?.removeAttribute('open')
   }, [scope])
+
+  // The tool menu floats over the message: it closes on a choice, a click elsewhere, Escape or
+  // another conversation.
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent): void => {
+      const menu = toolMenuRef.current
+      if (menu?.open && !menu.contains(event.target as Node | null)) menu.removeAttribute('open')
+    }
+    const onKeyDown = (event: globalThis.KeyboardEvent): void => {
+      const menu = toolMenuRef.current
+      if (event.key !== 'Escape' || !menu?.open) return
+      event.stopPropagation()
+      menu.removeAttribute('open')
+      menu.querySelector('summary')?.focus()
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      document.removeEventListener('keydown', onKeyDown, true)
+    }
+  }, [])
 
   useEffect(() => {
     if (!mentionActive || !loadMentionPaths || mentionPaths !== null || mentionLoading) return
@@ -730,11 +760,15 @@ export function Composer({
               ))}
             </ul>
           ) : null}
-          <details className="composer-tool-menu">
+          <details className="composer-tool-menu" ref={toolMenuRef}>
             <summary className="composer-tool-trigger" aria-label={tx('Composer tools')} title={tx('Composer tools')}>
               {providerLabel ? <Paperclip size={16} /> : <Plus size={16} />}
             </summary>
-            <div className="composer-inline-tools" aria-label={tx('Composer tools')}>
+            <div className="composer-inline-tools" aria-label={tx('Composer tools')} onClick={(event) => {
+              if (!(event.target as Element).closest('button')) return
+              event.currentTarget.closest('details')?.removeAttribute('open')
+              textareaRef.current?.focus()
+            }}>
               <button type="button" className="icon-button" aria-label={tx('Attach files')} title={tx(onAttach ? 'Attach files' : 'Attachments unavailable')} disabled={!onAttach} onClick={onAttach}><Paperclip size={16} /></button>
               <button type="button" className="icon-button composer-plan-toggle" aria-pressed={planFirst}
                 aria-label={translate(locale, 'composer.planFirst')} title={translate(locale, 'composer.planFirstHint')}
@@ -744,10 +778,7 @@ export function Composer({
                 onClick={() => { setTeamMode((value) => !value); setPlanFirst(false) }}><Users size={16} /></button>
               <button type="button" className="icon-button composer-optimize-button" aria-label={tx('Optimize prompt')} title={tx('Optimize prompt')} disabled={disabled || submitting || optimizing || importing || !onOptimizePrompt || !draft.trim()} onClick={() => void optimize()}><Sparkles size={16} /></button>
               {previousDraft !== null ? <button type="button" className="icon-button" aria-label={tx('Restore original prompt')} title={tx('Restore original prompt')} disabled={submitting || optimizing} onClick={restorePreviousDraft}><RotateCcw size={15} /></button> : null}
-              {activeTurnId ? <button type="button" className="composer-queue-action" aria-label={tx('Queue message')} title={translate(locale, 'composer.queueHint')} disabled={disabled || modelSwitching || optimizing || submitting || importing || !hasContent} onClick={(event) => {
-                event.currentTarget.closest('details')?.removeAttribute('open')
-                void submit('queue')
-              }}><ListPlus size={15} /><span>{tx('Queue message')}</span></button> : null}
+              {activeTurnId ? <button type="button" className="composer-queue-action" aria-label={tx('Queue message')} title={translate(locale, 'composer.queueHint')} disabled={disabled || modelSwitching || optimizing || submitting || importing || !hasContent} onClick={() => void submit('queue')}><ListPlus size={15} /><span>{tx('Queue message')}</span></button> : null}
             </div>
           </details>
         </div>

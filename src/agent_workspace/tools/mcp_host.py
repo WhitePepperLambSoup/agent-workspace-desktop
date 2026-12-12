@@ -2,23 +2,34 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
+import re
 import threading
 import tomllib
-from collections.abc import Awaitable, Coroutine, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from agent_workspace.credentials import CredentialStore, mcp_credential_target
 from agent_workspace.tools.base import ToolError
 from agent_workspace.tools.mcp_allowlist import (
     CompositeMcpAllowlist,
     McpAllowlist,
     McpAllowlistError,
 )
-from agent_workspace.tools.mcp_client import McpProxyTool, StdioMcpClient
+from agent_workspace.tools.mcp_client import (
+    McpProxyTool,
+    McpToolDefinition,
+    StdioMcpClient,
+    sanitize_environment,
+)
 from agent_workspace.tools.paths import StrPath
 
 _CONNECT_TIMEOUT_SECONDS = 20.0
+_CONNECT_CLEANUP_SECONDS = 5.0
+_ENVIRONMENT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}\Z")
+_MAX_ENVIRONMENT_VALUE_CHARS = 32 * 1024
 
 
 class McpHostError(ValueError):
@@ -30,6 +41,13 @@ class McpServerConfig:
     id: str
     command: tuple[str, ...]
     allowlist: McpAllowlist | CompositeMcpAllowlist = field(default_factory=McpAllowlist)
+    # `yolo = true` under the server: YOLO mode runs its tools without asking (off by default).
+    yolo: bool = False
+    # `env`: variables set for the server as written, sorted by name.
+    env: tuple[tuple[str, str], ...] = ()
+    # `credentials`: variable name -> id of a secret in the app's credential store, read when the
+    # server starts. The approval covers the names and ids, never the secrets.
+    credentials: tuple[tuple[str, str], ...] = ()
 
 
 def load_mcp_servers(workspace: StrPath) -> tuple[McpServerConfig, ...]:
@@ -59,8 +77,10 @@ def load_mcp_servers(workspace: StrPath) -> tuple[McpServerConfig, ...]:
             raise McpHostError(f"MCP config {path} contains an invalid server entry")
         server_id = entry.get("id")
         command = entry.get("command")
+        yolo = entry.get("yolo", False)
         if (
-            not isinstance(server_id, str)
+            type(yolo) is not bool
+            or not isinstance(server_id, str)
             or not server_id
             or len(server_id) > 64
             or any(
@@ -84,14 +104,58 @@ def load_mcp_servers(workspace: StrPath) -> tuple[McpServerConfig, ...]:
             )
         else:
             effective_allowlist = server_allowlist
+        env, credentials = _server_variables(entry, server_id, path)
         servers.append(
             McpServerConfig(
                 server_id,
                 tuple(command),
                 effective_allowlist,
+                yolo,
+                env,
+                credentials,
             )
         )
     return tuple(servers)
+
+
+def _server_variables(
+    entry: dict[str, Any], server_id: str, path: Path
+) -> tuple[tuple[tuple[str, str], ...], tuple[tuple[str, str], ...]]:
+    """A server's `env` and `credentials` tables, checked and sorted by name."""
+    tables: list[tuple[tuple[str, str], ...]] = []
+    seen: set[str] = set()
+    for key in ("env", "credentials"):
+        raw = entry.get(key, {})
+        if not isinstance(raw, dict):
+            raise McpHostError(f"MCP config {path}, server {server_id!r}: {key} must be a table")
+        items: list[tuple[str, str]] = []
+        for name, value in raw.items():
+            if not isinstance(name, str) or _ENVIRONMENT_NAME.fullmatch(name) is None:
+                raise McpHostError(
+                    f"MCP config {path}, server {server_id!r}: {name!r} is not a variable name"
+                )
+            # Windows reads variable names without regard to case.
+            if name.upper() in seen:
+                raise McpHostError(f"MCP config {path}, server {server_id!r}: {name} is set twice")
+            seen.add(name.upper())
+            if not isinstance(value, str) or "\x00" in value:
+                raise McpHostError(
+                    f"MCP config {path}, server {server_id!r}: {key}.{name} must be a string"
+                )
+            if key == "env" and len(value) > _MAX_ENVIRONMENT_VALUE_CHARS:
+                raise McpHostError(
+                    f"MCP config {path}, server {server_id!r}: env.{name} is too long"
+                )
+            if key == "credentials":
+                try:
+                    mcp_credential_target(value)
+                except ValueError as exc:
+                    raise McpHostError(
+                        f"MCP config {path}, server {server_id!r}: credentials.{name}: {exc}"
+                    ) from None
+            items.append((name, value))
+        tables.append(tuple(sorted(items)))
+    return tables[0], tables[1]
 
 
 def _allowlist_from_raw(raw: object) -> McpAllowlist:
@@ -116,10 +180,25 @@ class McpHost:
     the main event loop are bridged onto the host loop afterwards.
     """
 
-    def __init__(self, servers: tuple[McpServerConfig, ...]) -> None:
+    def __init__(
+        self,
+        servers: tuple[McpServerConfig, ...],
+        *,
+        cwd: StrPath | None = None,
+        credentials: Callable[[], CredentialStore] | None = None,
+    ) -> None:
         self._servers = servers
+        # Servers start in the workspace, as their approval says, so a declared
+        # ["python", "server.py"] finds a script kept in the workspace.
+        self._cwd = None if cwd is None else str(cwd)
+        # Given (the desktop and the command line), each server also gets its `env` and the
+        # credentials it names, from the store this opens when a server names one. Without it
+        # (the phone, whose approval does not show them) servers get the filtered environment
+        # only, as before.
+        self._credentials = credentials
         self._clients: list[StdioMcpClient] = []
         self._proxies: tuple[McpProxyTool, ...] = ()
+        self._startup_failures: dict[str, str] = {}
         self._loop = asyncio.new_event_loop()
         self._thread = threading.Thread(
             target=self._run_loop,
@@ -143,13 +222,16 @@ class McpHost:
         *,
         timeout: float = _CONNECT_TIMEOUT_SECONDS,
     ) -> tuple[McpProxyTool, ...]:
+        """Start every server at the same time, each with ``timeout`` for it; see
+        ``startup_failures`` for the ones left out because they did not make it."""
         if self._connected or self._closed:
             return self._proxies
         self._thread.start()
+        future = asyncio.run_coroutine_threadsafe(self._connect(timeout), self._loop)
         try:
-            future = asyncio.run_coroutine_threadsafe(self._connect(), self._loop)
-            self._proxies = tuple(future.result(timeout=timeout))
+            self._proxies = tuple(future.result(timeout=timeout + _CONNECT_CLEANUP_SECONDS))
         except BaseException:
+            future.cancel()
             self.close_sync()
             raise
         self._connected = True
@@ -157,6 +239,10 @@ class McpHost:
 
     def tools(self) -> tuple[McpProxyTool, ...]:
         return self._proxies
+
+    def startup_failures(self) -> dict[str, str]:
+        """Why each server left out at startup could not start, by server id."""
+        return dict(self._startup_failures)
 
     def health_sync(self, *, timeout: float = 2.0) -> tuple[dict[str, Any], ...]:
         """Ping each connected MCP server on the host loop."""
@@ -283,18 +369,87 @@ class McpHost:
                 )
         return tuple(reports)
 
-    async def _connect(self) -> list[McpProxyTool]:
-        import re
+    async def _start_server(
+        self, client: StdioMcpClient, timeout: float, refused: str | None = None
+    ) -> tuple[McpToolDefinition, ...]:
+        if refused is not None:
+            raise McpHostError(refused)
+        try:
+            async with asyncio.timeout(timeout):
+                await client.connect()
+                return await client.list_tools()
+        except BaseException:
+            await client.aclose()
+            raise
 
+    def _server_environment(self, server: McpServerConfig) -> dict[str, str] | None:
+        """The environment a server starts with: the filtered one of this process, the server's
+        `env` and its credentials, read now. None leaves the client's default."""
+        if self._credentials is None:
+            return None
+        overrides = dict(server.env)
+        for name, credential_id in server.credentials:
+            try:
+                secret = self._credentials().get(mcp_credential_target(credential_id))
+            except (OSError, ValueError) as exc:
+                raise McpHostError(
+                    f"credential {credential_id!r} for {name} could not be read: {exc}"
+                ) from None
+            if not secret:
+                raise McpHostError(
+                    f"credential {credential_id!r} for {name} is not stored; store it on the "
+                    "desktop app's Agent setup page, or with `agent-workspace credentials mcp-set "
+                    f"{credential_id} --secret-env <VARIABLE>`"
+                )
+            overrides[name] = secret
+        environment = sanitize_environment()
+        if os.name == "nt":
+            # One variable per name whatever its case, or which one the server sees is not known.
+            upper = {name.upper() for name in overrides}
+            environment = {k: v for k, v in environment.items() if k.upper() not in upper}
+        environment.update(overrides)
+        return environment
+
+    async def _connect(self, timeout: float) -> list[McpProxyTool]:
+        environments: list[dict[str, str] | None] = []
+        refusals: dict[str, str] = {}
+        for server in self._servers:
+            try:
+                environments.append(self._server_environment(server))
+            except McpHostError as exc:
+                # A missing credential keeps this server from starting, not the others.
+                refusals[server.id] = str(exc)
+                environments.append(None)
+        # One client for each server from here on: closing the host reaches those still
+        # starting, and the lifecycle methods go through both lists side by side.
+        self._clients.extend(
+            StdioMcpClient(
+                server.command,
+                cwd=self._cwd,
+                environment=environment,
+                init_timeout_seconds=timeout,
+            )
+            for server, environment in zip(self._servers, environments, strict=True)
+        )
+        started = await asyncio.gather(
+            *(
+                self._start_server(client, timeout, refusals.get(server.id))
+                for server, client in zip(self._servers, self._clients, strict=True)
+            ),
+            return_exceptions=True,
+        )
         proxies: list[McpProxyTool] = []
         registered_names: set[str] = set()
-        for server in self._servers:
-            client = StdioMcpClient(server.command)
-            await client.connect()
-            self._clients.append(client)
-            definitions = await client.list_tools()
+        for server, client, result in zip(self._servers, self._clients, started, strict=True):
+            if isinstance(result, BaseException):
+                self._startup_failures[server.id] = (
+                    f"did not start within {timeout:g} seconds"
+                    if isinstance(result, TimeoutError)
+                    else " ".join(str(result).split())[:1000] or type(result).__name__
+                )
+                continue
             definitions = tuple(
-                definition for definition in definitions if server.allowlist.allows(definition.name)
+                definition for definition in result if server.allowlist.allows(definition.name)
             )
             for definition in definitions:
                 base_name = "mcp_" + re.sub(r"[^a-zA-Z0-9_-]", "_", definition.name)
@@ -315,6 +470,7 @@ class McpHost:
                         submit=self.submit,
                         server_id=server.id,
                         tool_name=tool_name,
+                        yolo_opt_in=server.yolo,
                     )
                 )
         return proxies
@@ -329,9 +485,9 @@ class McpHost:
         return asyncio.wrap_future(asyncio.run_coroutine_threadsafe(operation, self._loop))
 
     async def aclose(self) -> None:
-        for client in tuple(self._clients):
-            await client.aclose()
+        clients = tuple(self._clients)
         self._clients.clear()
+        await asyncio.gather(*(client.aclose() for client in clients), return_exceptions=True)
 
     def close_sync(self) -> None:
         if self._closed:
@@ -354,12 +510,14 @@ class McpHost:
 def build_mcp_host(
     workspace: StrPath,
     servers: Sequence[McpServerConfig] | None = None,
+    *,
+    credentials: Callable[[], CredentialStore] | None = None,
 ) -> McpHost | None:
     if servers is None:
         servers = load_mcp_servers(workspace)
     if not servers:
         return None
-    host = McpHost(tuple(servers))
+    host = McpHost(tuple(servers), cwd=Path(workspace), credentials=credentials)
     try:
         host.connect_sync()
     except BaseException as exc:

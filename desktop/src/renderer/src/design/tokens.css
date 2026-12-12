@@ -19,8 +19,9 @@
 }
 
 [data-color-mode="dark"] {
-  /* Danger as small text needs more contrast than danger as a fill. */
-  --danger-text: #ffb4be;
+  /* Danger as small text needs more contrast than danger as a fill: 4.5:1 over the forest, sakura
+     and Christmas rooms too (#ffb4be gave 4.2-4.3 there). */
+  --danger-text: #ffd0d6;
 }
 
 [data-color-mode="light"] {
@@ -98,4 +99,84 @@
   --raised: #f7eff1; --input: #ffffff; --text: #2b1c20; --text-muted: #715e63; --faint: #948086;
   --divider: rgba(93, 40, 53, .15); --edge-a: rgba(172, 47, 73, .32); --edge-b: rgba(41, 116, 140, .27);
   --accent: #a53e55; --accent-soft: rgba(170, 57, 81, .13); --accent-contrast: #fff9fa; --optical-base: #eadde0;
+}
+
+/* Themes (the phone's web UI has the same ones): a coloured canvas like the first three palettes,
+   so liquid glass has colour to bend. The festival themes also come on by themselves (festivals.ts). */
+[data-color-mode="dark"][data-palette="forest"] {
+  --canvas: #16301f; --canvas-alt: #2f5a3c; --glass-fill: rgba(226, 246, 230, .20); --reading: rgba(18, 40, 26, .97);
+  --raised: rgba(70, 128, 86, .46); --input: rgba(127, 201, 150, .22); --text: #f1fbf3; --text-muted: #cbe5d1; --faint: #9fc2a8;
+  --divider: rgba(226, 246, 230, .22); --edge-a: rgba(140, 224, 160, .54); --edge-b: rgba(240, 196, 110, .42);
+  --accent: #8fdba6; --accent-soft: rgba(127, 207, 152, .22); --accent-contrast: #0f2a18; --optical-base: #2f5a3c;
+}
+[data-color-mode="light"][data-palette="forest"] {
+  --canvas: #dfe8dc; --canvas-alt: #eef4ec; --glass-fill: rgba(240, 247, 238, .68); --reading: rgba(250, 252, 249, .98);
+  --raised: #eef5ec; --input: #ffffff; --text: #16231a; --text-muted: #56695a; --faint: #7a8d7e;
+  --divider: rgba(30, 74, 44, .15); --edge-a: rgba(46, 125, 79, .34); --edge-b: rgba(176, 112, 20, .26);
+  --accent: #2e7d4f; --accent-soft: rgba(46, 125, 79, .13); --accent-contrast: #f6fff9; --optical-base: #dbe7d7;
+}
+
+[data-color-mode="dark"][data-palette="sakura"] {
+  --canvas: #3a2231; --canvas-alt: #6a3f58; --glass-fill: rgba(252, 232, 242, .21); --reading: rgba(44, 24, 36, .97);
+  --raised: rgba(132, 76, 108, .48); --input: rgba(232, 150, 190, .22); --text: #fff6fa; --text-muted: #f0d3e0; --faint: #c9a7b7;
+  --divider: rgba(252, 232, 242, .22); --edge-a: rgba(248, 176, 206, .56); --edge-b: rgba(150, 200, 245, .42);
+  --accent: #f6a8c7; --accent-soft: rgba(244, 163, 196, .22); --accent-contrast: #3a0f22; --optical-base: #6a3f58;
+}
+[data-color-mode="light"][data-palette="sakura"] {
+  --canvas: #f0e2e7; --canvas-alt: #f8eff2; --glass-fill: rgba(251, 243, 246, .68); --reading: rgba(254, 250, 251, .98);
+  --raised: #f8eef2; --input: #ffffff; --text: #2a1a20; --text-muted: #6e5662; --faint: #957f8a;
+  --divider: rgba(100, 40, 66, .15); --edge-a: rgba(194, 67, 122, .32); --edge-b: rgba(60, 120, 190, .26);
+  --accent: #b23a6e; --accent-soft: rgba(194, 67, 122, .13); --accent-contrast: #fff8fb; --optical-base: #eedfe5;
+}
+
+[data-color-mode="dark"][data-palette="spring"] {
+  --canvas: #3a1210; --canvas-alt: #6e2a1f; --glass-fill: rgba(255, 232, 220, .20); --reading: rgba(46, 16, 13, .97);
+  --raised: rgba(140, 58, 42, .48); --input: rgba(236, 140, 110, .22); --text: #fff6f2; --text-muted: #f2d2c6; --faint: #cba597;
+  --divider: rgba(255, 232, 220, .22); --edge-a: rgba(255, 150, 128, .56); --edge-b: rgba(250, 206, 120, .46);
+  --accent: #ffa594; --accent-soft: rgba(255, 155, 138, .22); --accent-contrast: #3a0b06; --optical-base: #6e2a1f;
+}
+[data-color-mode="light"][data-palette="spring"] {
+  --canvas: #f3e3da; --canvas-alt: #faf0ea; --glass-fill: rgba(252, 244, 239, .68); --reading: rgba(255, 251, 249, .98);
+  --raised: #f9eee8; --input: #ffffff; --text: #2a1612; --text-muted: #6f5249; --faint: #9a7e74;
+  --divider: rgba(110, 40, 24, .15); --edge-a: rgba(200, 32, 30, .30); --edge-b: rgba(190, 130, 20, .28);
+  --accent: #b81d1b; --accent-soft: rgba(200, 32, 30, .12); --accent-contrast: #fff9f7; --optical-base: #f1e0d6;
+}
+
+[data-color-mode="dark"][data-palette="midautumn"] {
+  --canvas: #141a3c; --canvas-alt: #2c3466; --glass-fill: rgba(232, 234, 255, .18); --reading: rgba(16, 20, 46, .97);
+  --raised: rgba(62, 72, 132, .46); --input: rgba(150, 160, 230, .22); --text: #f6f6ff; --text-muted: #d6d8f0; --faint: #a8abcc;
+  --divider: rgba(232, 234, 255, .22); --edge-a: rgba(250, 222, 150, .56); --edge-b: rgba(160, 170, 240, .44);
+  --accent: #f3c969; --accent-soft: rgba(243, 201, 105, .20); --accent-contrast: #2a1d02; --optical-base: #2c3466;
+}
+[data-color-mode="light"][data-palette="midautumn"] {
+  --canvas: #e3e3ef; --canvas-alt: #f1f1f7; --glass-fill: rgba(244, 244, 250, .68); --reading: rgba(251, 251, 254, .98);
+  --raised: #f0f0f7; --input: #ffffff; --text: #1a1a2a; --text-muted: #575770; --faint: #82829b;
+  --divider: rgba(40, 40, 90, .15); --edge-a: rgba(168, 106, 18, .32); --edge-b: rgba(80, 90, 170, .27);
+  --accent: #8f5a0f; --accent-soft: rgba(168, 106, 18, .13); --accent-contrast: #fffaf0; --optical-base: #dfdfec;
+}
+
+[data-color-mode="dark"][data-palette="halloween"] {
+  --canvas: #2a1636; --canvas-alt: #4f2c5c; --glass-fill: rgba(244, 232, 250, .20); --reading: rgba(32, 17, 40, .97);
+  --raised: rgba(104, 62, 120, .48); --input: rgba(200, 150, 220, .22); --text: #fff7f0; --text-muted: #ead6e6; --faint: #bea6bc;
+  --divider: rgba(244, 232, 250, .22); --edge-a: rgba(255, 170, 100, .56); --edge-b: rgba(190, 160, 240, .44);
+  --accent: #ffa564; --accent-soft: rgba(255, 159, 90, .22); --accent-contrast: #2b1000; --optical-base: #4f2c5c;
+}
+[data-color-mode="light"][data-palette="halloween"] {
+  --canvas: #eee4dc; --canvas-alt: #f7f0ea; --glass-fill: rgba(250, 244, 239, .68); --reading: rgba(254, 251, 248, .98);
+  --raised: #f6efe8; --input: #ffffff; --text: #221a16; --text-muted: #64554a; --faint: #8e8074;
+  --divider: rgba(80, 50, 30, .15); --edge-a: rgba(194, 65, 12, .32); --edge-b: rgba(110, 70, 160, .27);
+  --accent: #b13c0b; --accent-soft: rgba(194, 65, 12, .13); --accent-contrast: #fffaf6; --optical-base: #ebe0d6;
+}
+
+[data-color-mode="dark"][data-palette="christmas"] {
+  --canvas: #0f2a1e; --canvas-alt: #234d38; --glass-fill: rgba(228, 246, 236, .19); --reading: rgba(12, 34, 24, .97);
+  --raised: rgba(52, 104, 78, .46); --input: rgba(130, 200, 160, .22); --text: #f4fbf6; --text-muted: #d0e6d8; --faint: #a2c2ae;
+  --divider: rgba(228, 246, 236, .22); --edge-a: rgba(255, 150, 150, .52); --edge-b: rgba(150, 220, 180, .44);
+  --accent: #ff9a9a; --accent-soft: rgba(255, 143, 143, .20); --accent-contrast: #3a0909; --optical-base: #234d38;
+}
+[data-color-mode="light"][data-palette="christmas"] {
+  --canvas: #dfe8e2; --canvas-alt: #eff4f0; --glass-fill: rgba(241, 247, 243, .68); --reading: rgba(250, 252, 251, .98);
+  --raised: #eef4f0; --input: #ffffff; --text: #16201a; --text-muted: #526257; --faint: #7b8a80;
+  --divider: rgba(26, 70, 44, .15); --edge-a: rgba(192, 38, 45, .30); --edge-b: rgba(30, 110, 70, .28);
+  --accent: #b0222a; --accent-soft: rgba(192, 38, 45, .12); --accent-contrast: #fff8f8; --optical-base: #dbe6df;
 }

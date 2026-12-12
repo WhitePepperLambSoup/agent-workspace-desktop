@@ -21,6 +21,7 @@ import {
   deskCenter,
 } from './layout'
 import { createAquariumKit, furnishAquarium, placeAquarium, type Aquarium, type AquariumKit } from './aquarium'
+import { dress, dressingOf, dressPalette, nightWindow, paintFloor, remodelled } from './dressing'
 import { fineChair, fineDesk, fineDeskLamp, fineKeyboard, fineMonitor, fineMug, finePlant, paintFineWood, tone, wainscot } from './fine'
 import {
   Batch,
@@ -40,6 +41,8 @@ import {
 export interface RoomTheme {
   dark: boolean
   accent: string
+  /** The palette's dressing (dressing.ts) when it is a theme pack, if any. */
+  dressing?: string
 }
 
 /** Parts of one floor's room that change while people work. */
@@ -94,14 +97,16 @@ const SCREEN = boxShape(0.58, 0.34, 0.008)
 const RING = torusShape(0.42, 0.025, Math.PI * 2, 8, 40)
 
 /** Plank lines on the floor, drawn once (twice as many pixels in high detail). */
-function floorTexture(dark: boolean): THREE.CanvasTexture {
+function floorTexture(dark: boolean, dressing?: string): THREE.CanvasTexture {
   const scale = shapeDetail() === 'high' ? 2 : 1
   const canvas = document.createElement('canvas')
   canvas.width = 512 * scale
   canvas.height = 512 * scale
   const context = canvas.getContext('2d')!
   context.scale(scale, scale)
-  if (scale > 1) paintFineWood(context, dark)
+  if (paintFloor(context, dressingOf(dressing), dark)) {
+    // A theme room's own floor (dressing.ts).
+  } else if (scale > 1) paintFineWood(context, dark)
   else {
     context.fillStyle = dark ? '#76604b' : '#c9a37c'
     context.fillRect(0, 0, 512, 512)
@@ -131,13 +136,13 @@ function palette(dark: boolean) {
     ? {
         wall: '#4d5466', wallLow: '#434a5b', trim: '#262a33', skirt: '#2b2f38', sky: '#1d2e5c', frame: '#2c303a',
         deskTop: '#6b5a4a', deskFrame: '#3a3f4b', chair: '#2f3442', seat: '#3d4456', wood: '#4e3b2c', woodLight: '#5f4836',
-        sofa: '#5a4b72', cushion: '#6d5d88', rug: '#3c3346', rugLounge: '#2f3a4a', pot: '#8a5a44', soil: '#3a2a20',
+        sofa: '#5a4b72', cushion: '#6d5d88', rug: '#3c3346', rugEdge: '#4a4057', rugLounge: '#2f3a4a', pot: '#8a5a44', soil: '#3a2a20',
         leaf: '#4f8a5b', leafLight: '#6aa86f', counter: '#4e3b2c', top: '#6b5a4a', cooler: '#b9bfc8', lampShade: '#ffd9a0',
       }
     : {
         wall: '#f1ece4', wallLow: '#e6ddd0', trim: '#d9cfc1', skirt: '#e9e4dc', sky: '#bfe3ff', frame: '#e8e2d8',
         deskTop: '#e8dccb', deskFrame: '#9aa1ab', chair: '#4c5566', seat: '#5c677c', wood: '#a5784f', woodLight: '#bf9468',
-        sofa: '#7f9cc0', cushion: '#9bb4d4', rug: '#d9cbe0', rugLounge: '#c9d6e3', pot: '#c1785a', soil: '#5a4030',
+        sofa: '#7f9cc0', cushion: '#9bb4d4', rug: '#d9cbe0', rugEdge: '#c9b8d3', rugLounge: '#c9d6e3', pot: '#c1785a', soil: '#5a4030',
         leaf: '#4f8a5b', leafLight: '#6aa86f', counter: '#a5784f', top: '#e8dccb', cooler: '#d9dde3', lampShade: '#fff1d6',
       }
 }
@@ -145,7 +150,11 @@ function palette(dark: boolean) {
 /** The merged furniture of a room, in the room's own coordinates (floor at y = 0). */
 function furnish(theme: RoomTheme): Batch {
   const batch = new Batch()
-  const c = palette(theme.dark)
+  const dressing = dressingOf(theme.dressing)
+  const c = dressPalette(palette(theme.dark), dressing, theme.dark)
+  const night = theme.dark || nightWindow(dressing)
+  // The parts a theme room builds with its own models (dressing.ts).
+  const own = remodelled(dressing)
   // The high graphics setting's furniture (fine.ts) where it has a piece for it.
   const fine = shapeDetail() === 'high'
   const width = ROOM.x1 - ROOM.x0
@@ -156,6 +165,7 @@ function furnish(theme: RoomTheme): Batch {
   batch.add(boxShape(width + 0.12, 0.05, 0.05), c.trim, { y: -0.21, z: ROOM.z1 + 0.06 }, 'satin', false)
   batch.add(boxShape(0.05, 0.05, depth + 0.12), c.trim, { x: ROOM.x1 + 0.06, y: -0.21 }, 'satin', false)
   const lowWall = 0.95
+  if (!own.has('walls')) {
   batch.add(boxShape(width, lowWall, WALL + 0.02), c.wallLow, { y: lowWall / 2, z: ROOM.z0 - WALL / 2 })
   batch.add(boxShape(width, ROOM.height - lowWall, WALL), c.wall, { y: lowWall + (ROOM.height - lowWall) / 2, z: ROOM.z0 - WALL / 2 })
   batch.add(boxShape(WALL + 0.02, lowWall, depth + WALL), c.wallLow, { x: ROOM.x0 - WALL / 2, y: lowWall / 2, z: -WALL / 2 })
@@ -168,6 +178,7 @@ function furnish(theme: RoomTheme): Batch {
     wainscot(batch, c.trim, 'x', ROOM.z0 + 0.008, ROOM.x0 + 0.1, ROOM.x1 - 0.1, lowWall)
     wainscot(batch, c.trim, 'z', ROOM.x0 + 0.008, ROOM.z0 + 0.1, ROOM.z1 - 0.1, lowWall)
   }
+  }
 
   // A wide window on the back wall: daylight or a night sky.
   batch.add(boxShape(4.7, 1.36, 0.06, 0.02), c.frame, { y: 1.62, z: ROOM.z0 + 0.03 }, 'satin', false)
@@ -175,11 +186,12 @@ function furnish(theme: RoomTheme): Batch {
   for (const x of [-1.1, 0, 1.1]) batch.add(boxShape(0.06, 1.16, 0.05), c.frame, { x, y: 1.62, z: ROOM.z0 + 0.08 }, 'satin', false)
   batch.add(boxShape(4.6, 0.04, 0.05), c.frame, { y: 1.62, z: ROOM.z0 + 0.08 }, 'satin', false)
   batch.add(boxShape(4.9, 0.05, 0.16, 0.015), c.trim, { y: 0.92, z: ROOM.z0 + 0.08 }, 'satin', false)
-  if (theme.dark) {
+  if (night) {
     for (const [x, y] of [[-1.8, 1.95], [-0.6, 1.8], [0.5, 2.0], [1.6, 1.75], [-1.3, 1.45], [0.9, 1.4], [1.9, 2.05], [-0.2, 2.1]] as const) {
       batch.add(boxShape(0.03, 0.03, 0.01), '#ffffff', { x, y, z: ROOM.z0 + 0.08 }, 'glow', false)
     }
-    batch.add(cylinderShape(0.13, 0.13, 0.01, 20), '#fff1c4', { x: 1.55, y: 1.95, z: ROOM.z0 + 0.08, rx: Math.PI / 2 }, 'glow', false)
+    // A festival dressing brings its own large moon.
+    if (!nightWindow(dressing)) batch.add(cylinderShape(0.13, 0.13, 0.01, 20), '#fff1c4', { x: 1.55, y: 1.95, z: ROOM.z0 + 0.08, rx: Math.PI / 2 }, 'glow', false)
   } else {
     for (const [x, y, s] of [[-1.5, 1.95, 1], [0.9, 1.75, 0.8]] as const) {
       for (const [dx, dy, r] of [[0, 0, 0.12], [0.13, 0.02, 0.09], [-0.12, -0.01, 0.08]] as const) {
@@ -189,10 +201,12 @@ function furnish(theme: RoomTheme): Batch {
   }
 
   // A framed picture between the window and the corner, and a clock face (its hands move).
+  if (!own.has('picture')) {
   batch.add(boxShape(1.0, 0.76, 0.05, 0.015), c.woodLight, { x: -4.05, y: 1.62, z: ROOM.z0 + 0.03 }, 'satin', false)
   batch.add(boxShape(0.88, 0.64, 0.02), '#f3efe7', { x: -4.05, y: 1.62, z: ROOM.z0 + 0.06 }, 'matte', false)
   for (const [x, y, w, h, color] of [[-4.25, 1.7, 0.3, 0.36, '#e07a5f'], [-3.9, 1.52, 0.4, 0.22, '#3d405b'], [-3.8, 1.78, 0.18, 0.18, '#f2cc8f']] as const) {
     batch.add(boxShape(w, h, 0.01), color, { x, y, z: ROOM.z0 + 0.075 }, 'matte', false)
+  }
   }
   batch.add(cylinderShape(0.27, 0.27, 0.04, 32), '#fbfaf7', { x: 3.6, y: 1.85, z: ROOM.z0 + 0.04, rx: Math.PI / 2 }, 'satin', false)
   batch.add(torusShape(0.27, 0.025, Math.PI * 2, 6, 32), '#3b3b40', { x: 3.6, y: 1.85, z: ROOM.z0 + 0.06 }, 'metal', false)
@@ -202,7 +216,7 @@ function furnish(theme: RoomTheme): Batch {
   }
 
   // Desks with a chair, a monitor, keyboard and mouse, and a few of their own things.
-  for (let index = 0; index < DESK_X_COUNT; index += 1) {
+  for (let index = 0; index < (own.has('desks') ? 0 : DESK_X_COUNT); index += 1) {
     const { x, z } = deskCenter(index)
     const deskWidth = DESK_SIZE.width + (index === 0 ? 0.2 : 0)
     if (fine) {
@@ -308,16 +322,19 @@ function furnish(theme: RoomTheme): Batch {
   // Whiteboard on the left wall, where the lead hands out the work.
   const boardZ = (BOARD.z0 + BOARD.z1) / 2
   const boardWidth = BOARD.z1 - BOARD.z0
+  if (!own.has('board')) {
   batch.add(boxShape(0.04, 1.08, boardWidth + 0.08, 0.012), '#aeb5bf', { x: BOARD.x, y: 1.45, z: boardZ }, 'metal')
   batch.add(boxShape(0.02, 1.0, boardWidth), '#fcfcfa', { x: BOARD.x + 0.025, y: 1.45, z: boardZ }, 'satin', false)
   batch.add(boxShape(0.08, 0.025, boardWidth, 0.008), '#aeb5bf', { x: BOARD.x + 0.06, y: 0.93, z: boardZ }, 'metal', false)
   for (const [dz, color] of [[-0.3, '#d1495b'], [-0.18, '#3f88c5'], [0.1, '#2a9d8f']] as const) {
     batch.add(cylinderShape(0.012, 0.012, 0.12, 8), color, { x: BOARD.x + 0.07, y: 0.955, z: boardZ + dz, rx: Math.PI / 2 }, 'satin', false)
   }
+  }
 
   // Meeting table on a round rug, with stools.
+  if (!own.has('table')) {
   batch.add(cylinderShape(1.32, 1.32, 0.015, 48), c.rug, { x: TABLE.x, y: 0.008, z: TABLE.z }, 'matte', false)
-  batch.add(torusShape(1.25, 0.02, Math.PI * 2, 4, 48), theme.dark ? '#4a4057' : '#c9b8d3', { x: TABLE.x, y: 0.016, z: TABLE.z, rx: Math.PI / 2 }, 'matte', false)
+  batch.add(torusShape(1.25, 0.02, Math.PI * 2, 4, 48), c.rugEdge, { x: TABLE.x, y: 0.016, z: TABLE.z, rx: Math.PI / 2 }, 'matte', false)
   if (fine) {
     // A turned top with a rounded edge on a trumpet pedestal; stools with padded seats and a foot ring.
     const r = TABLE.radius
@@ -345,6 +362,7 @@ function furnish(theme: RoomTheme): Batch {
     batch.add(cylinderShape(0.025, 0.025, 0.24, 8), '#5d6470', { x: place.x, y: 0.14, z: place.z }, 'metal', false)
     batch.add(cylinderShape(0.15, 0.17, 0.025, 18), '#3a3f4b', { x: place.x, y: 0.013, z: place.z }, 'metal', false)
   }
+  }
 
   // Server rack and console in the back-right corner.
   const rackX = (RACK.x0 + RACK.x1) / 2
@@ -367,6 +385,7 @@ function furnish(theme: RoomTheme): Batch {
   const sofaX = (SOFA.x0 + SOFA.x1) / 2
   const sofaZ = (SOFA.z0 + SOFA.z1) / 2
   const sofaLength = SOFA.z1 - SOFA.z0
+  if (!own.has('lounge')) {
   batch.add(boxShape(1.9, 0.012, 2.5, 0.004), c.rugLounge, { x: -4.6, y: 0.007, z: sofaZ }, 'matte', false)
   if (fine) {
     // Tapered wooden feet, a base, plump seat cushions with piping, back cushions leaning on the
@@ -405,9 +424,11 @@ function furnish(theme: RoomTheme): Batch {
     batch.add(cylinderShape(0.015, 0.015, 1.5, 8), '#5d6470', { x: -5.62, y: 0.76, z: 4.28 }, 'metal')
     batch.add(cylinderShape(0.14, 0.2, 0.26, 20, ), c.lampShade, { x: -5.62, y: 1.58, z: 4.28 }, theme.dark ? 'glow' : 'satin', false)
   }
+  }
   const counterX = (COUNTER.x0 + COUNTER.x1) / 2
   const counterZ = (COUNTER.z0 + COUNTER.z1) / 2
   const counterWidth = COUNTER.x1 - COUNTER.x0
+  if (!own.has('counter')) {
   batch.add(boxShape(counterWidth, 0.84, COUNTER.z1 - COUNTER.z0, 0.02), c.counter, { x: counterX, y: 0.42, z: counterZ })
   for (const dx of [-counterWidth / 4, counterWidth / 4]) {
     batch.add(boxShape(counterWidth / 2 - 0.06, 0.72, 0.01), c.woodLight, { x: counterX + dx, y: 0.44, z: COUNTER.z0 - 0.003 }, 'satin', false)
@@ -418,10 +439,13 @@ function furnish(theme: RoomTheme): Batch {
   batch.add(boxShape(0.22, 0.02, 0.12, 0.006), '#5d6470', { x: counterX - 0.25, y: 0.89, z: counterZ - 0.08 }, 'metal', false)
   batch.add(boxShape(0.04, 0.04, 0.01), '#ff6b4a', { x: counterX - 0.25, y: 1.16, z: counterZ - 0.135 }, 'glow', false)
   for (const dx of [0.18, 0.32]) batch.add(cylinderShape(0.045, 0.04, 0.1, 14), '#fbfaf7', { x: counterX + dx, y: 0.93, z: counterZ }, 'satin', false)
+  }
+  if (!own.has('cooler')) {
   batch.add(boxShape(0.36, 0.8, 0.36, 0.04), c.cooler, { x: COOLER.x, y: 0.4, z: COOLER.z }, 'satin')
   batch.add(boxShape(0.08, 0.05, 0.05), '#3f88c5', { x: COOLER.x - 0.19, y: 0.62, z: COOLER.z }, 'satin', false)
   batch.add(cylinderShape(0.15, 0.15, 0.4, 20), '#8fc9ff', { x: COOLER.x, y: 1.0, z: COOLER.z }, 'glass', false)
   batch.add(cylinderShape(0.05, 0.05, 0.05, 12), '#3f88c5', { x: COOLER.x, y: 1.22, z: COOLER.z }, 'satin', false)
+  }
 
   // The door on the open right side: a frame, its lintel, and a mat inside.
   const doorZ = (ENTRANCE.z0 + ENTRANCE.z1) / 2
@@ -460,7 +484,7 @@ function furnish(theme: RoomTheme): Batch {
   furnishAquarium(batch, theme.dark)
 
   // Plants: a pot with soil and a full crown; two are tall plants on a stem.
-  for (const [index, plant] of PLANTS.entries()) {
+  for (const [index, plant] of (own.has('plants') ? [] : PLANTS).entries()) {
     if (fine) {
       finePlant(batch, c, { x: plant.x, z: plant.z, tall: index % 2 === 1, seed: index + 1 })
       continue
@@ -479,12 +503,13 @@ function furnish(theme: RoomTheme): Batch {
       batch.add(dodecaShape(r * (tall ? 0.9 : 1)), color, { x: plant.x + dx, y: base + dy, z: plant.z + dz, ry: dx * 7 }, 'matte')
     }
   }
+  dress(batch, dressing, theme.dark)
   return batch
 }
 
 export function createRoomKit(theme: RoomTheme, finishes: Finishes): RoomKit {
   const furniture = furnish(theme).build()
-  const texture = floorTexture(theme.dark)
+  const texture = floorTexture(theme.dark, theme.dressing)
   const width = ROOM.x1 - ROOM.x0
   const depth = ROOM.z1 - ROOM.z0
   const floorGeometry = new THREE.BoxGeometry(width, 0.24, depth)

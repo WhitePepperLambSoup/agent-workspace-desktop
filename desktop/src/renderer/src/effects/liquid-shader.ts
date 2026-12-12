@@ -220,6 +220,12 @@ const PALETTE_COLORS: Record<
   amethyst: { edgeA: [0.55, 0.39, 0.69], edgeB: [0.32, 0.58, 0.61] },
   cobalt: { edgeA: [0.25, 0.49, 0.78], edgeB: [0.30, 0.66, 0.61] },
   garnet: { edgeA: [0.72, 0.31, 0.39], edgeB: [0.42, 0.55, 0.62] },
+  forest: { edgeA: [0.30, 0.70, 0.42], edgeB: [0.86, 0.62, 0.26] },
+  sakura: { edgeA: [0.86, 0.48, 0.64], edgeB: [0.48, 0.66, 0.90] },
+  spring: { edgeA: [0.86, 0.30, 0.24], edgeB: [0.90, 0.70, 0.30] },
+  midautumn: { edgeA: [0.90, 0.76, 0.40], edgeB: [0.40, 0.44, 0.80] },
+  halloween: { edgeA: [0.94, 0.52, 0.20], edgeB: [0.56, 0.38, 0.78] },
+  christmas: { edgeA: [0.84, 0.28, 0.30], edgeB: [0.26, 0.62, 0.44] },
 }
 
 type Rgb = readonly [number, number, number]
@@ -240,6 +246,12 @@ const RAMPS: Record<'dark' | 'light', Record<AppearancePalette, readonly [string
     amethyst: ['#0a0712', '#251440', '#5c368b', '#1c6470'],
     cobalt: ['#040a16', '#071438', '#112770', '#082f3d'],
     garnet: ['#0f0609', '#240911', '#571022', '#122539'],
+    forest: ['#050c07', '#0c2a2e', '#1e5a32', '#5a4410'],
+    sakura: ['#0f070b', '#16204a', '#6a2a50', '#3a2a6a'],
+    spring: ['#100504', '#3a0c08', '#7a1a10', '#6a4a0a'],
+    midautumn: ['#04060f', '#0e1438', '#22306e', '#5a4612'],
+    halloween: ['#0b0610', '#241034', '#4e2068', '#6a300a'],
+    christmas: ['#040c08', '#0b2a1a', '#165036', '#5a1218'],
   },
   light: {
     polar: ['#dde7f1', '#bad2e4', '#82aac9', '#f9fbfd'],
@@ -247,6 +259,12 @@ const RAMPS: Record<'dark' | 'light', Record<AppearancePalette, readonly [string
     amethyst: ['#eae3f2', '#cdbce2', '#9579b9', '#fbf9fd'],
     cobalt: ['#dee6f3', '#d1dcef', '#a7b9dd', '#fbfcfe'],
     garnet: ['#f1e3e5', '#e4bfc5', '#bb7883', '#fdf9f9'],
+    forest: ['#e2ece0', '#efe2bc', '#93bc96', '#f5f9fc'],
+    sakura: ['#f4e6ee', '#d9e6f7', '#d68cab', '#f7fbf1'],
+    spring: ['#f6e6de', '#efc8b8', '#d88a76', '#fefaf8'],
+    midautumn: ['#e6e6f2', '#d0d2ea', '#a8acd4', '#fbf6ea'],
+    halloween: ['#f2e6dc', '#e6cfe2', '#b98fbf', '#fdf8f3'],
+    christmas: ['#e2ebe5', '#c8dccf', '#8fb59e', '#fbf3f3'],
   },
 }
 
@@ -259,6 +277,12 @@ const LIGHT_PALETTE_COLORS: Record<
   amethyst: { edgeA: [0.78, 0.26, 0.98], edgeB: [0.08, 0.74, 0.82] },
   cobalt: { edgeA: [0.06, 0.44, 1.00], edgeB: [0.06, 0.82, 0.74] },
   garnet: { edgeA: [1.00, 0.18, 0.34], edgeB: [0.08, 0.60, 0.86] },
+  forest: { edgeA: [0.10, 0.62, 0.30], edgeB: [0.96, 0.66, 0.16] },
+  sakura: { edgeA: [0.98, 0.36, 0.62], edgeB: [0.24, 0.62, 0.98] },
+  spring: { edgeA: [1.00, 0.20, 0.16], edgeB: [1.00, 0.70, 0.10] },
+  midautumn: { edgeA: [1.00, 0.72, 0.16], edgeB: [0.30, 0.36, 0.96] },
+  halloween: { edgeA: [1.00, 0.46, 0.06], edgeB: [0.58, 0.26, 0.94] },
+  christmas: { edgeA: [0.96, 0.16, 0.22], edgeB: [0.06, 0.60, 0.32] },
 }
 
 export interface LiquidShaderRenderer {

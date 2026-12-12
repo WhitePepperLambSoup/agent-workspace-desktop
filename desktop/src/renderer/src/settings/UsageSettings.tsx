@@ -13,6 +13,8 @@ interface ModelLine {
   outputTokens: number
   costUsd: number
   priced: boolean
+  /** At the cautious default price: the model has no list price. */
+  unlisted: boolean
 }
 
 export interface UsageBill {
@@ -25,6 +27,7 @@ export interface UsageBill {
   models: ModelLine[]
   days: Array<{ day: string; costUsd: number }>
   unpricedCalls: number
+  unlistedCalls: number
   capUsd: number | null
   monthToDateUsd: number
 }
@@ -40,7 +43,7 @@ export function usageBillFrom(payload: Record<string, unknown>): UsageBill | nul
   const models = Array.isArray(payload.models) ? payload.models.flatMap((item: unknown) => {
     const line = item && typeof item === 'object' ? item as Record<string, unknown> : null
     return line && typeof line.model === 'string'
-      ? [{ model: line.model, calls: number(line.calls), inputTokens: number(line.inputTokens), outputTokens: number(line.outputTokens), costUsd: number(line.costUsd), priced: line.priced === true }]
+      ? [{ model: line.model, calls: number(line.calls), inputTokens: number(line.inputTokens), outputTokens: number(line.outputTokens), costUsd: number(line.costUsd), priced: line.priced === true, unlisted: line.unlisted === true }]
       : []
   }) : []
   const days = Array.isArray(payload.days) ? payload.days.flatMap((item: unknown) => {
@@ -57,6 +60,7 @@ export function usageBillFrom(payload: Record<string, unknown>): UsageBill | nul
     models,
     days,
     unpricedCalls: number(payload.unpricedCalls),
+    unlistedCalls: number(payload.unlistedCalls),
     capUsd: typeof payload.capUsd === 'number' ? payload.capUsd : null,
     monthToDateUsd: number(payload.monthToDateUsd),
   }
@@ -144,7 +148,7 @@ function UsageSettingsView({ client, i18n }: { client?: UsageClient; i18n: I18nV
       {bill ? (
         <>
           <dl className="usage-facts">
-            <div><dt>{t('usage.total')}</dt><dd>{money(bill.costUsd)}</dd></div>
+            <div><dt>{t('usage.total')}</dt><dd>{money(bill.costUsd)}{bill.unlistedCalls > 0 ? ` · ${t('cost.unlistedMark')}` : ''}</dd></div>
             <div><dt>{t('usage.calls')}</dt><dd>{bill.calls}</dd></div>
             <div><dt>{t('usage.cacheRatio')}</dt><dd>{Math.round(bill.cacheRatio * 100)}%</dd></div>
             <div><dt>{t('usage.tokens')}</dt><dd>{compact(bill.inputTokens)} / {compact(bill.outputTokens)}</dd></div>
@@ -163,11 +167,12 @@ function UsageSettingsView({ client, i18n }: { client?: UsageClient; i18n: I18nV
               <thead><tr><th scope="col">{t('usage.model')}</th><th scope="col">{t('usage.calls')}</th><th scope="col">{t('usage.total')}</th></tr></thead>
               <tbody>
                 {bill.models.map((line) => (
-                  <tr key={line.model}><th scope="row">{line.model}</th><td>{line.calls}</td><td>{line.priced ? money(line.costUsd) : t('usage.notPriced')}</td></tr>
+                  <tr key={line.model}><th scope="row">{line.model}</th><td>{line.calls}</td><td>{line.priced ? `${money(line.costUsd)}${line.unlisted ? ` · ${t('cost.unlistedMark')}` : ''}` : t('usage.notPriced')}</td></tr>
                 ))}
               </tbody>
             </table>
           ) : null}
+          {bill.unlistedCalls > 0 ? <p className="provider-hint">{t('usage.unlisted', { count: bill.unlistedCalls })}</p> : null}
           {bill.unpricedCalls > 0 ? <p className="provider-hint">{t('usage.unpriced', { count: bill.unpricedCalls })}</p> : null}
         </>
       ) : null}

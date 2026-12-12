@@ -36,6 +36,8 @@ export interface StudioOptions {
   requireGpu?: boolean
   /** The graphics setting; absent is standard. */
   quality?: GraphicsQuality
+  /** The theme palette's dressing of the room (dressing.ts); absent or empty for none. */
+  dressing?: string
 }
 
 /** An actor with the words the window shows for them. */
@@ -317,7 +319,7 @@ export function createStudioScene(stage: HTMLElement, overlay: HTMLElement, opti
   dressFinishes(renderer, finishes, quality, options.dark)
   /** What swims in every floor's fish tank (setModel). */
   let fish: TankFish = 'small'
-  const roomKit = createRoomKit({ dark: options.dark, accent: options.accent }, finishes)
+  const roomKit = createRoomKit({ dark: options.dark, accent: options.accent, dressing: options.dressing }, finishes)
 
   // What turns a stack of rooms into a building: corner posts on every floor, a roof, a plinth.
   const trim = options.dark ? '#3b4252' : '#d8d2c8'

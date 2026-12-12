@@ -94,14 +94,54 @@ function formatMemoryTime(value: string, locale: string, fallback: string): stri
     : date.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })
 }
 
+// The page reads again at most this often while a turn runs. A fast turn signals several times a
+// second, and session.usage goes through all the session's model requests each time.
+const TURN_REFRESH_MS = 3000
+
+function useDocumentShown(): boolean {
+  const [shown, setShown] = useState(() => !document.hidden)
+  useEffect(() => {
+    const update = (): void => setShown(!document.hidden)
+    document.addEventListener('visibilitychange', update)
+    return () => document.removeEventListener('visibilitychange', update)
+  }, [])
+  return shown
+}
+
+/**
+ * Follows `signal` at most once per TURN_REFRESH_MS while `turnRunning`, and not at all while
+ * `paused`. The last signal of a burst always comes through, and a new `catchUpKey` takes the
+ * latest signal at once without leaving a later read behind.
+ */
+function usePacedSignal(signal: number, catchUpKey: string, paused: boolean, turnRunning: boolean): number {
+  const [paced, setPaced] = useState(signal)
+  const [seenKey, setSeenKey] = useState(catchUpKey)
+  if (seenKey !== catchUpKey) {
+    setSeenKey(catchUpKey)
+    setPaced(signal)
+  }
+  const lastChangeAt = useRef(0)
+  useEffect(() => { lastChangeAt.current = Date.now() }, [catchUpKey, paced])
+  useEffect(() => {
+    if (paused || paced === signal) return
+    const wait = turnRunning ? lastChangeAt.current + TURN_REFRESH_MS - Date.now() : 0
+    const timer = window.setTimeout(() => setPaced(signal), Math.max(0, wait))
+    return () => window.clearTimeout(timer)
+  }, [paced, paused, signal, turnRunning])
+  return paced
+}
+
 export function ContextInspectorPage({
   state,
   client,
   onExcludeAttachment,
+  visible = true,
 }: {
   state: WorkbenchState
   client?: Pick<WorkbenchBridgeClient, 'getWorkspaceContext'> & Partial<Pick<WorkbenchBridgeClient, 'getSessionUsage' | 'knowledgeSession' | 'setKnowledgeSession'>>
   onExcludeAttachment?: (digest: string) => Promise<unknown> | unknown
+  /** False while the panel is closed: nothing is read until it opens again. */
+  visible?: boolean
 }) {
   const { locale, t } = useOptionalI18n()
   const [contextData, setContextData] = useState<ContextData | null>(null)
@@ -141,6 +181,17 @@ export function ContextInspectorPage({
     observedContextSignal,
   )
   const latestContextSignal = contextSignalRef.current.sequence
+  const documentShown = useDocumentShown()
+  const shown = visible && documentShown
+  // The page is exact when a turn starts or ends, and when it comes back into view. In between it
+  // may be a few seconds behind.
+  const turnRunning = state.runtime.activeTurn !== null
+  const pacedContextSignal = usePacedSignal(
+    latestContextSignal,
+    `${contextSignalKey}:${turnRunning}:${shown}`,
+    !shown,
+    turnRunning,
+  )
   useEffect(() => {
     setContextData(null)
     setContextError(false)
@@ -148,7 +199,7 @@ export function ContextInspectorPage({
 
   useEffect(() => {
     setContextError(false)
-    if (!client?.getWorkspaceContext) return
+    if (!shown || !client?.getWorkspaceContext) return
     let active = true
     setContextLoading(true)
     client
@@ -174,9 +225,10 @@ export function ContextInspectorPage({
     sessionId,
     workspacePath,
     runtimeEpoch,
-    state.runtime.activeTurn,
-    latestContextSignal,
+    turnRunning,
+    pacedContextSignal,
     retry,
+    shown,
   ])
 
   const handleExcludeAttachment = async (digest: string): Promise<void> => {
@@ -224,9 +276,15 @@ export function ContextInspectorPage({
       <SessionUsageCard
         sessionId={sessionId}
         client={client}
-        refreshKey={`${runtimeEpoch ?? ''}:${state.runtime.activeTurn ?? ''}:${latestContextSignal}`}
+        visible={shown}
+        refreshKey={`${runtimeEpoch ?? ''}:${turnRunning}:${pacedContextSignal}`}
       />
-      <KnowledgeSessionSection sessionId={sessionId} client={client} refreshKey={`${runtimeEpoch ?? ''}:${state.runtime.activeTurn ?? ''}`} />
+      <KnowledgeSessionSection
+        sessionId={sessionId}
+        client={client}
+        visible={shown}
+        refreshKey={`${runtimeEpoch ?? ''}:${turnRunning}:${pacedContextSignal}`}
+      />
       <ModelContextDetails
         manifest={contextData?.manifest}
         usage={contextData?.lastUsage}

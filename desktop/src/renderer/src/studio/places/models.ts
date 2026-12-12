@@ -509,6 +509,8 @@ export interface StationCost {
   team: number
   priced: boolean
   estimated: boolean
+  /** Part of it is at the cautious default price for a model without a list price. */
+  unlisted?: boolean
 }
 
 export interface ControlStation {

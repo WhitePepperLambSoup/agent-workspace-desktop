@@ -25,10 +25,11 @@ _STREAM_IDLE_LOCAL_TOO_ENV = "AGENT_WORKSPACE_TEST_PROVIDER_IDLE_LOCAL"
 
 
 def provider_stream_timeout() -> float:
-    """Resolve the per-request provider stream timeout.
+    """Resolve the per-request provider stream timeout (AGENT_WORKSPACE_PROVIDER_TIMEOUT, seconds).
 
-    Long-thinking models can exceed 60s before their first token, so the
-    timeout is configurable through AGENT_WORKSPACE_PROVIDER_TIMEOUT (seconds).
+    It bounds connecting, writing and waiting for a pooled connection, not reading: a stream may
+    stay quiet for as long as AGENT_WORKSPACE_PROVIDER_IDLE_SECONDS allows (_stream_idle_seconds),
+    and without it for as long as the turn lasts.
     """
     raw = os.getenv(_STREAM_TIMEOUT_ENV)
     if not raw:

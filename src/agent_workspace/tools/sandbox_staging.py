@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ctypes
 import difflib
 import hashlib
 import json
@@ -7,6 +8,7 @@ import os
 import shutil
 import stat
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -28,10 +30,14 @@ _MAX_PREVIEW_JSON_BYTES = 256 * 1024
 _MAX_ARTIFACT_BYTES = 16 * 1024 * 1024
 _MAX_ARTIFACT_BATCH_BYTES = 64 * 1024 * 1024
 _MAX_STALE_STAGING_ROOTS = 128
+# A staging directory whose owner cannot be read is removed once it has not changed for this long.
+_ABANDONED_STAGING_SECONDS = 24 * 3600
 _STAGING_NAME_PREFIX = "agent-stage-"
 # Left out of every staged copy, at any depth: a repository's history and hooks are not the
 # command's to read or change, and copying them is slow. The changes manifest ignores them too.
 STAGING_EXCLUSIONS = frozenset({".git"})
+# How many of the links and special files a copy left out are named in the run's result.
+_MAX_LEFT_OUT_LISTED = 50
 
 
 def _staged(names: list[str]) -> list[str]:
@@ -46,6 +52,9 @@ class StagingWorkspace:
     source_tree_sha256: str
     entries: int
     bytes: int
+    # Links, junctions and special files the copy left out, by workspace path (the first ones).
+    left_out: tuple[str, ...] = ()
+    left_out_count: int = 0
 
     def to_document(self) -> dict[str, Any]:
         return {
@@ -55,6 +64,8 @@ class StagingWorkspace:
             "source_tree_sha256": self.source_tree_sha256,
             "entries": self.entries,
             "bytes": self.bytes,
+            "left_out": list(self.left_out),
+            "left_out_count": self.left_out_count,
         }
 
     @classmethod
@@ -73,6 +84,15 @@ class StagingWorkspace:
             or byte_count < 0
         ):
             raise ToolError("staging workspace counts are invalid")
+        left_out = document.get("left_out", [])
+        left_out_count = document.get("left_out_count", 0)
+        if (
+            not isinstance(left_out, list)
+            or not all(isinstance(item, str) for item in left_out)
+            or type(left_out_count) is not int
+            or left_out_count < len(left_out)
+        ):
+            raise ToolError("staging workspace left-out list is invalid")
         return cls(
             root=document["root"],
             workspace=document["workspace"],
@@ -80,6 +100,8 @@ class StagingWorkspace:
             source_tree_sha256=document["source_tree_sha256"],
             entries=entries,
             bytes=byte_count,
+            left_out=tuple(left_out),
+            left_out_count=left_out_count,
         )
 
 
@@ -146,30 +168,30 @@ def create_staging_workspace_sync(
         staged_workspace.mkdir()
         if os.name != "nt":
             staged_workspace.chmod(0o700)
-        owner_path.write_text(
-            json.dumps(
-                {
-                    "execution_sha256": _identity_digest(execution_id),
-                    "owner_pid": owner_pid,
-                },
-                sort_keys=True,
-            ),
+        # Whole or not at all: an owner.json cut short by a crash left a directory that recovery
+        # could not attribute to anyone, a full copy of the workspace kept for good.
+        owner_temporary = creating / f".owner-{uuid4().hex}.tmp"
+        owner_temporary.write_text(
+            json.dumps(_owner_document(execution_id, owner_pid), sort_keys=True),
             encoding="utf-8",
         )
+        os.replace(owner_temporary, owner_path)
         _check_staging_storage(
             owner_path,
             initial_free_space,
             max_staging_bytes,
             minimum_free_space_bytes,
         )
-        entries, byte_count = _copy_workspace(
+        entries, byte_count, left_out = _copy_workspace(
             source,
             staged_workspace,
             initial_free_space=initial_free_space,
             max_staging_bytes=min(max_staging_bytes, _MAX_SOURCE_BYTES),
             minimum_free_space_bytes=minimum_free_space_bytes,
         )
-        verified_entries, verified_bytes = _scan_tree(source.root, source)
+        verified_entries, verified_bytes = _scan_tree(
+            source.root, source, skipped=frozenset(left_out)
+        )
         if verified_entries != entries or verified_bytes != byte_count:
             raise ToolError("workspace changed while its sandbox staging snapshot was created")
         tree_sha256 = _tree_digest(entries)
@@ -208,6 +230,8 @@ def create_staging_workspace_sync(
                 source_tree_sha256=tree_sha256,
                 entries=len(entries),
                 bytes=byte_count,
+                left_out=tuple(left_out[:_MAX_LEFT_OUT_LISTED]),
+                left_out_count=len(left_out),
             ).to_document()
         )
         os.replace(creating, root)
@@ -372,13 +396,7 @@ def set_staging_owner_sync(staging_root: str, execution_id: str, owner_pid: int)
     temporary = root / f".owner-{uuid4().hex}.tmp"
     try:
         temporary.write_text(
-            json.dumps(
-                {
-                    "execution_sha256": _identity_digest(execution_id),
-                    "owner_pid": owner_pid,
-                },
-                sort_keys=True,
-            ),
+            json.dumps(_owner_document(execution_id, owner_pid), sort_keys=True),
             encoding="utf-8",
         )
         os.replace(temporary, owner_path)
@@ -387,42 +405,85 @@ def set_staging_owner_sync(staging_root: str, execution_id: str, owner_pid: int)
     return json_result({"owner_pid": owner_pid})
 
 
+def _owner_document(execution_id: str, owner_pid: int) -> dict[str, Any]:
+    document: dict[str, Any] = {
+        "execution_sha256": _identity_digest(execution_id),
+        "owner_pid": owner_pid,
+    }
+    # With the PID, when that process started: a later process given the same PID is not the
+    # owner, and the folder of an owner that ended is not kept for good.
+    started = _process_start_time(owner_pid)
+    if started is not None:
+        document["owner_start_time"] = started
+    return document
+
+
 def recover_stale_staging_workspaces_sync() -> str:
     parent = _staging_parent()
     if not parent.exists():
         return json_result({"recovered": 0, "active": 0})
     _assert_private_staging_parent(parent)
-    all_candidates = tuple(
-        child
-        for child in parent.iterdir()
-        if child.name.startswith(_STAGING_NAME_PREFIX)
-        or child.name.startswith(f".creating-{_STAGING_NAME_PREFIX}")
-        or child.name.startswith(".deleting-")
+    candidates = sorted(
+        (
+            child
+            for child in parent.iterdir()
+            if child.name.startswith(_STAGING_NAME_PREFIX)
+            or child.name.startswith(f".creating-{_STAGING_NAME_PREFIX}")
+            or child.name.startswith(".deleting-")
+        ),
+        key=lambda path: path.name,
     )
-    candidates = tuple(sorted(all_candidates, key=lambda path: path.name))[
-        :_MAX_STALE_STAGING_ROOTS
-    ]
     recovered = 0
     active = 0
     invalid = 0
+    failed = 0
+    remaining = 0
+    now = time.time()
     for candidate in candidates:
         try:
-            owner_pid = _staging_candidate_owner_pid(candidate)
+            owner_pid, owner_started = _staging_candidate_owner(candidate)
         except ToolError:
-            invalid += 1
+            # Nobody to ask whether it is still in use; no run lasts a day.
+            if not _abandoned_directory(candidate, now):
+                invalid += 1
+                continue
+        else:
+            if _owner_is_alive(owner_pid, owner_started):
+                active += 1
+                continue
+        # Only directories that could go count towards the limit. The first 128 by name used to be
+        # taken every time, so 128 kept ones (alive, or unreadable) filled it on every pass, and
+        # after eight passes every run_sandbox failed with "too many stale staging workspaces".
+        if recovered + failed >= _MAX_STALE_STAGING_ROOTS:
+            remaining += 1
             continue
-        if _process_is_alive(owner_pid):
-            active += 1
+        try:
+            _remove_tree(candidate)
+        except ToolError:
+            # Held open, say; tried again by the next process, without stopping this run.
+            failed += 1
             continue
-        _remove_tree(candidate)
         recovered += 1
     return json_result(
         {
             "recovered": recovered,
             "active": active,
             "invalid": invalid,
-            "remaining": len(all_candidates) - len(candidates),
+            "failed": failed,
+            "remaining": remaining,
         }
+    )
+
+
+def _abandoned_directory(path: Path, now: float) -> bool:
+    try:
+        metadata = path.lstat()
+    except OSError:
+        return False
+    return (
+        stat.S_ISDIR(metadata.st_mode)
+        and not stat.S_ISLNK(metadata.st_mode)
+        and now - metadata.st_mtime > _ABANDONED_STAGING_SECONDS
     )
 
 
@@ -433,10 +494,14 @@ def _copy_workspace(
     initial_free_space: int,
     max_staging_bytes: int,
     minimum_free_space_bytes: int,
-) -> tuple[dict[str, dict[str, Any]], int]:
+) -> tuple[dict[str, dict[str, Any]], int, list[str]]:
     from .sandbox import _validate_workspace_mount
 
-    _validate_workspace_mount(source.root, STAGING_EXCLUSIONS)
+    # Links, junctions and special files are left out of the copy (and named in the result);
+    # a linked folder is not entered, so nothing outside the workspace is copied.
+    left_out: list[str] = []
+    _validate_workspace_mount(source.root, STAGING_EXCLUSIONS, left_out=left_out)
+    skipped = frozenset(left_out)
     entries: dict[str, dict[str, Any]] = {}
     total_bytes = 0
     entry_count = 0
@@ -447,13 +512,14 @@ def _copy_workspace(
     for directory, directory_names, file_names in os.walk(
         source.root,
         topdown=True,
+        followlinks=False,
         onerror=reject_walk_error,
     ):
-        directory_names[:] = _staged(directory_names)
-        file_names[:] = _staged(file_names)
+        relative_directory = Path(directory).relative_to(source.root)
+        directory_names[:] = _kept(_staged(directory_names), relative_directory, skipped)
+        file_names[:] = _kept(_staged(file_names), relative_directory, skipped)
         directory_names.sort()
         file_names.sort()
-        relative_directory = Path(directory).relative_to(source.root)
         for name in directory_names:
             relative = relative_directory / name
             relative_text = relative.as_posix()
@@ -500,7 +566,11 @@ def _copy_workspace(
                 "sha256": digest,
                 "executable": _is_executable(source_path.stat()),
             }
-    return entries, total_bytes
+    return entries, total_bytes, left_out
+
+
+def _kept(names: list[str], relative_directory: Path, skipped: frozenset[str]) -> list[str]:
+    return [name for name in names if (relative_directory / name).as_posix() not in skipped]
 
 
 def _copy_regular_file(
@@ -565,7 +635,10 @@ def _copy_regular_file(
 def _scan_tree(
     root: Path,
     source_paths: WorkspacePaths | None = None,
+    *,
+    skipped: frozenset[str] = frozenset(),
 ) -> tuple[dict[str, dict[str, Any]], int]:
+    """``skipped``: workspace paths the copy left out (links, special files), not scanned."""
     entries: dict[str, dict[str, Any]] = {}
     total_bytes = 0
     entry_count = 0
@@ -580,11 +653,11 @@ def _scan_tree(
         followlinks=False,
         onerror=reject_walk_error,
     ):
-        directory_names[:] = _staged(directory_names)
-        file_names[:] = _staged(file_names)
+        relative_directory = Path(directory).relative_to(root)
+        directory_names[:] = _kept(_staged(directory_names), relative_directory, skipped)
+        file_names[:] = _kept(_staged(file_names), relative_directory, skipped)
         directory_names.sort()
         file_names.sort()
-        relative_directory = Path(directory).relative_to(root)
         for name in (*directory_names, *file_names):
             path = Path(directory) / name
             relative = (relative_directory / name).as_posix()
@@ -859,7 +932,7 @@ def _assert_private_staging_parent(path: Path) -> None:
         raise ToolError("sandbox staging parent must be owned by the current user with mode 0700")
 
 
-def _read_staging_owner(root: Path) -> int:
+def _read_staging_owner(root: Path) -> tuple[int, int | None]:
     _assert_plain_directory(root)
     try:
         owner = json.loads((root / "owner.json").read_text(encoding="utf-8"))
@@ -869,18 +942,21 @@ def _read_staging_owner(root: Path) -> int:
         raise ToolError("sandbox staging directory has no valid owner marker")
     raw_pid = owner.get("owner_pid")
     execution_sha256 = owner.get("execution_sha256")
+    started = owner.get("owner_start_time")
     if (
         not isinstance(raw_pid, int)
         or isinstance(raw_pid, bool)
         or raw_pid <= 0
         or not isinstance(execution_sha256, str)
         or f"-{execution_sha256[:16]}-" not in root.name
+        or (started is not None and (type(started) is not int or started < 0))
     ):
         raise ToolError("sandbox staging directory has an invalid owner identity")
-    return raw_pid
+    return raw_pid, started
 
 
-def _staging_candidate_owner_pid(root: Path) -> int:
+def _staging_candidate_owner(root: Path) -> tuple[int, int | None]:
+    """The owner's PID and, when its owner file has it, the time that process started."""
     if root.name.startswith(".deleting-"):
         name = root.name
     elif (root / "owner.json").is_file():
@@ -901,13 +977,68 @@ def _staging_candidate_owner_pid(root: Path) -> int:
         raise ToolError("sandbox staging directory name has an invalid owner PID") from exc
     if owner_pid <= 0:
         raise ToolError("sandbox staging directory name has an invalid owner PID")
-    return owner_pid
+    return owner_pid, None
+
+
+def _owner_is_alive(owner_pid: int, started: int | None) -> bool:
+    if not _process_is_alive(owner_pid):
+        return False
+    # An owner file written before start times were kept (or a folder named only by its PID):
+    # the PID alone decides, as before.
+    if started is None:
+        return True
+    current = _process_start_time(owner_pid)
+    # A process whose start cannot be read keeps the folder; one that started at another time
+    # only has the PID of the owner, which has ended.
+    return current is None or current == started
 
 
 def _process_is_alive(process_id: int) -> bool:
     from .sandbox import _process_is_alive as sandbox_process_is_alive
 
     return sandbox_process_is_alive(process_id)
+
+
+class _Filetime(ctypes.Structure):
+    _fields_ = [("low", ctypes.c_uint32), ("high", ctypes.c_uint32)]
+
+
+def _process_start_time(process_id: int) -> int | None:
+    """When the process started, in the system's own units, or None when it cannot be read."""
+    if os.name == "nt":
+        kernel32: Any = ctypes.WinDLL("Kernel32.dll", use_last_error=True)
+        kernel32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        kernel32.GetProcessTimes.restype = ctypes.c_int
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+        kernel32.CloseHandle.restype = ctypes.c_int
+        # PROCESS_QUERY_LIMITED_INFORMATION, as _process_is_alive opens it.
+        handle = kernel32.OpenProcess(0x1000, False, process_id)
+        if not handle:
+            return None
+        try:
+            created, exited, kernel, user = (_Filetime() for _ in range(4))
+            if not kernel32.GetProcessTimes(
+                ctypes.c_void_p(handle),
+                ctypes.byref(created),
+                ctypes.byref(exited),
+                ctypes.byref(kernel),
+                ctypes.byref(user),
+            ):
+                return None
+            return (int(created.high) << 32) | int(created.low)
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        status = Path(f"/proc/{process_id}/stat").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None  # not Linux, or no such process
+    # The name in parentheses may hold spaces; starttime is the 22nd field, the 20th after it.
+    fields = status.rpartition(")")[2].split()
+    try:
+        return int(fields[19])
+    except (IndexError, ValueError):
+        return None
 
 
 def _remove_tree(path: Path) -> None:

@@ -2,8 +2,9 @@
 debugging in the editor (breakpoints, stepping, the variables) and the agent's debug_python,
 which runs a script to a breakpoint and reports what the program held there.
 
-debugpy runs in the project's own Python. When that Python does not have it, it is installed
-into the app's tools folder (pip --target, one folder per Python version) and found there."""
+debugpy runs in the project's own Python. When that Python does not have it, a pinned release is
+installed into the app's tools folder (pip --target --require-hashes, one folder per Python
+version) and found there."""
 
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ import contextlib
 import json
 import os
 import queue
+import re
 import shutil
 import subprocess
 import threading
@@ -38,6 +40,42 @@ INSTALL_SECONDS = 300.0
 MAX_OUTPUT_CHARS = 200_000
 MAX_VALUE_CHARS = 1000
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+# The debugpy release installed into the tools folder, with the SHA-256 of every file pypi.org
+# publishes for it (one wheel per Python and system, a pure-Python wheel, the source): pip picks
+# the file that fits the project's Python and refuses it unless its hash is listed here.
+DEBUGPY_REQUIREMENTS = """\
+debugpy==1.8.22 \\
+    --hash=sha256:fa47099176d1d612bef69e9f74658a5687a9f05bd80fb5710f99959bace85735 \\
+    --hash=sha256:7bf29e0d8ce80b100d37fb333e1b193b790d962739f3067796c2b03ffdc9afee \\
+    --hash=sha256:56b877b37ed73f0bf53ba7afc394816ff1eb5d701bae24a24ed9e1ea6f7ce34f \\
+    --hash=sha256:1bd0c6df3c68c0a3f71db8baa3780a953abb65537ec4b3bc6b935ad5b3b3d45c \\
+    --hash=sha256:66e4ac3d6e7026e83e7d93d7ee2f51dd4a4e8dff673578d424e60796893e5b2c \\
+    --hash=sha256:192b73e8d53bbd60225220c0943627bf249ac93d0ea3090e23c45f3e0ceb6a35 \\
+    --hash=sha256:745e1800ec2961e5660c1a317c0a20e28c0fef4de36c04f17a21c33f2b37a92a \\
+    --hash=sha256:1e76339d5510bc17e9181dba9577508afcb21aad5728f1a55ef74d7d97d255f3 \\
+    --hash=sha256:4ad076f4f66cb8acb79e4384d48b1ea60a0b1957aa0b1112d4887ea3a4df60e0 \\
+    --hash=sha256:8a697acec45dbc70d17fb5d9f4f61989fc294d273c69de487fd10cb35fdd75eb \\
+    --hash=sha256:12bc7f368182b517cf26c76a2393fff65354e365fa1552b6241e66edff17997b \\
+    --hash=sha256:371a4ba4a5975eb958393903f3254cf983da7b1c7c178b3f987ee427f42515e3 \\
+    --hash=sha256:c21dd7e1ec22556bb41dc3bf6b86c603e440ec889c4acb27d7206354b2106c54 \\
+    --hash=sha256:c1ffb9953708b648ecf6acd2e5ad2c002bf68785ed618197dd4463a2a7226f39 \\
+    --hash=sha256:ba810a66b437e3c43ca0ce0892404f010338286263ca8e5108442d76a9485337 \\
+    --hash=sha256:f49b1d6cecf326b63c06d7f517e4a6642777f758c58cb799e7bc5a6dd74721c2 \\
+    --hash=sha256:e6744ac1850c73c2ba7b29a126cf9ab74efd1831190720e8fee17ef5389c8f5d \\
+    --hash=sha256:0c1104233340196e5cbf5514e7dfdbb98968e730cfd7fdd6f3d72a082be838a9 \\
+    --hash=sha256:feea785c7bbeb8cfd5b01a63f9061c899dc468c8be81671141a29305774fa294 \\
+    --hash=sha256:d593a330297332ec435f3965c448b6d500e03f33675cf2063178bc76377a788e \\
+    --hash=sha256:a9eca6ab09a61534e923064400081e016f7e1d8430cc6e8b7a9cecd2f59e2b07 \\
+    --hash=sha256:b7dbde1fb822d100802d505b2aed6d0813b1a0a2015d495cb8798b2215d5d1e5 \\
+    --hash=sha256:225d063f81708c2546999e7edfac0198b2d5c2f144797dc64858f867948633e0 \\
+    --hash=sha256:b17a4896520f1c6da09ce76ec8215df0b85b0b6f3617526a4c65c2315340875a \\
+    --hash=sha256:cba7b99573ee41f9510c6deeff1cdd0c333748b9dd63d5016413dd57ba9a4593 \\
+    --hash=sha256:3b7c328cb47b4e2f2b40801936daf8150f88dcb4ffef5080ff119270f0d23626 \\
+    --hash=sha256:ffeeaf4dfe1534375902040df32a4c48f721fd35a4d4d337ac72a44d4176075b \\
+    --hash=sha256:92fc425308a08f601f3c69afb4719767f9b898276f44b97e6942a713c4c32740 \\
+    --hash=sha256:a9e9d3550e15ca479c59333e90845029190531f0cacfedab3b815a57bd913947 \\
+    --hash=sha256:e489c7268e1c7b41e13b438d9c533d2a7af73fb59bf8cd30fead8286c1c39c4e
+"""
 
 
 class DebugError(RuntimeError):
@@ -106,9 +144,28 @@ class DebugpyHome:
             return ""
         return None
 
+    def find_in_files(self, python: str) -> Path | str | None:
+        """find() for a virtual environment of the folder, from its files: just looking at the
+        debugger's state must not run a program the folder brought along."""
+        environment = Path(python).parent.parent
+        try:
+            config = (environment / "pyvenv.cfg").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            config = ""
+        version = re.search(r"(?im)^version(?:_info)?\s*=\s*(\d+)\.(\d+)", config)
+        if version is not None:
+            folder = self.base / f"py{version[1]}{version[2]}"
+            if (folder / "debugpy" / "__init__.py").is_file():
+                return folder
+        own = [environment / "Lib" / "site-packages"]
+        own += (environment / "lib").glob("python3*/site-packages")
+        return "" if any((path / "debugpy" / "__init__.py").is_file() for path in own) else None
+
     def install(self, python: str) -> Path:
         folder = self.folder(python)
         folder.mkdir(parents=True, exist_ok=True)
+        requirements = self.base / "requirements.txt"
+        requirements.write_text(DEBUGPY_REQUIREMENTS, encoding="utf-8")
         result = _run(
             [
                 python,
@@ -120,7 +177,10 @@ class DebugpyHome:
                 "--upgrade",
                 "--disable-pip-version-check",
                 "--no-input",
-                "debugpy",
+                "--no-deps",
+                "--require-hashes",
+                "-r",
+                str(requirements),
             ],
             seconds=INSTALL_SECONDS,
         )
@@ -579,7 +639,10 @@ class DebugDesk:
 
     def status(self, root: Path) -> dict[str, object]:
         python = project_python(root)
-        found = self.home.find(python) if python else None
+        found: Path | str | None = None
+        if python:
+            in_folder = Path(python).is_relative_to(root)
+            found = self.home.find_in_files(python) if in_folder else self.home.find(python)
         session = self.session
         return {
             "python": python,

@@ -5,10 +5,12 @@ from __future__ import annotations
 
 import os
 import re
+import sqlite3
 import tempfile
 from datetime import datetime
 from pathlib import Path
 
+from agent_workspace.storage import SQLiteEventStore
 from agent_workspace.tools.office_formats import markdown_docx
 from agent_workspace.tools.paths import WorkspacePaths
 from agent_workspace.ui_gateway.gateway_common import GatewayError, GatewayReply
@@ -31,9 +33,25 @@ class ExportCommands(GatewayState):
     def _export_command(self, command: CommandEnvelope) -> GatewayReply:
         if command.session_id is not None:
             raise GatewayError("invalid_session")
-        self._require_payload(command, {"format", "markdown"}, optional={"title"})
+        self._require_payload(command, {"format"}, optional={"title", "markdown", "eventId"})
         payload = command.payload
-        kind, markdown, title = payload["format"], payload["markdown"], payload.get("title", "")
+        kind, title = payload["format"], payload.get("title", "")
+        with self._lock:
+            workspace = self._workspace
+            session_id = self._selected_session_id
+        markdown = payload.get("markdown")
+        event_id = payload.get("eventId")
+        if markdown is None and isinstance(event_id, str) and session_id is not None:
+            # A reply too long to send in one message (about 350,000 Chinese characters fill
+            # its 1 MiB): the window names it, and its text is read from the conversation.
+            try:
+                markdown = SQLiteEventStore.get_reply_text_read_only(
+                    self._database, session_id, event_id
+                )
+            except (OSError, ValueError, sqlite3.DatabaseError):
+                raise GatewayError("storage_unavailable") from None
+        elif event_id is not None:
+            raise GatewayError("invalid_payload")
         if (
             kind not in {"docx", "md"}
             or not isinstance(markdown, str)
@@ -42,8 +60,6 @@ class ExportCommands(GatewayState):
             raise GatewayError("invalid_payload")
         if not markdown.strip() or len(markdown) > _MAX_MARKDOWN or len(title) > 300:
             raise GatewayError("invalid_payload")
-        with self._lock:
-            workspace = self._workspace
         if workspace is None:
             raise GatewayError("runtime_unconfigured")
         paths = WorkspacePaths(workspace)

@@ -19,6 +19,13 @@ from dataclasses import dataclass
 from typing import Any
 from xml.sax.saxutils import escape
 
+from agent_workspace.office import formula
+from agent_workspace.office.xlsx import (
+    cached_value,
+    plain_formula_results,
+    workbook_formula_results,
+)
+
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 _CJK = re.compile(r"[⺀-鿿豈-﫿＀-￯]")
 
@@ -204,6 +211,9 @@ def markdown_docx(content: str, title: str = "") -> bytes:
     lines = content.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     index = 0
     paragraph: list[str] = []
+    # The numbered list open at each indent level. Blank lines, explanations and code between its
+    # items do not end it ("1. a", blank, "2. b" is one list, as models often write it); a heading,
+    # a table, a quote, a rule or a page break does, and an item numbered 1 starts a new one.
     lists: dict[int, int] = {}
 
     def flush() -> None:
@@ -228,6 +238,7 @@ def markdown_docx(content: str, title: str = "") -> bytes:
         heading = re.match(r"^(#{1,6})\s+(.*?)\s*#*\s*$", line)
         if heading:
             flush()
+            lists.clear()
             document.paragraph(heading.group(2), f"Heading{len(heading.group(1))}")
             index += 1
             continue
@@ -237,6 +248,7 @@ def markdown_docx(content: str, title: str = "") -> bytes:
             and _TABLE_RULE.match(lines[index + 1])
         ):
             flush()
+            lists.clear()
             rows = [_cells(line)]
             aligns = [
                 "center"
@@ -257,7 +269,7 @@ def markdown_docx(content: str, title: str = "") -> bytes:
             flush()
             level = len(item.group(1).replace("\t", "    ")) // 2
             if item.group(2)[0].isdigit():
-                if level not in lists:
+                if level not in lists or int(item.group(2)[:-1]) == 1:
                     document.numbered += 1
                     lists[level] = 2 + document.numbered
                 list_id = lists[level]
@@ -270,6 +282,7 @@ def markdown_docx(content: str, title: str = "") -> bytes:
             continue
         if stripped.startswith(">"):
             flush()
+            lists.clear()
             quote = []
             while index < len(lines) and lines[index].strip().startswith(">"):
                 quote.append(lines[index].strip()[1:].strip())
@@ -278,6 +291,7 @@ def markdown_docx(content: str, title: str = "") -> bytes:
             continue
         if re.match(r"^\s*(-{3,}|\*{3,}|_{3,})\s*$", line):
             flush()
+            lists.clear()
             document.body.append(
                 '<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" '
                 'w:color="999999"/></w:pBdr></w:pPr></w:p>'
@@ -286,12 +300,12 @@ def markdown_docx(content: str, title: str = "") -> bytes:
             continue
         if stripped in ("\\newpage", "\\pagebreak", "<!-- pagebreak -->"):
             flush()
+            lists.clear()
             document.body.append('<w:p><w:r><w:br w:type="page"/></w:r></w:p>')
             index += 1
             continue
         if not stripped:
             flush()
-            lists.clear()
             index += 1
             continue
         paragraph.append(line)
@@ -551,13 +565,16 @@ def _width(value: Any) -> int:
     return sum(2 if _CJK.match(character) else 1 for character in str(value))
 
 
-def _cell_xml(reference: str, value: Any, style: str = "") -> str:
+def _cell_xml(reference: str, value: Any, style: str = "", result: Any = None) -> str:
     if isinstance(value, bool):
         return f'<c r="{reference}" t="b"{style}><v>{int(value)}</v></c>'
     if isinstance(value, int | float):
         return f'<c r="{reference}"{style}><v>{value!r}</v></c>'
     if isinstance(value, str) and value.startswith("=") and len(value) > 1:
-        return f'<c r="{reference}"{style}><f>{_xml(value[1:])}</f></c>'
+        # With its result where it can be worked out here: a viewer that does not calculate (the
+        # iPhone's Files preview, read_document) showed the cell empty.
+        kind, cached = cached_value(result)
+        return f'<c r="{reference}"{kind}{style}><f>{_xml(formula.stored(value))}</f>{cached}</c>'
     text = _xml(str(value))
     return (
         f'<c r="{reference}" t="inlineStr"{style}><is><t xml:space="preserve">{text}</t></is></c>'
@@ -568,7 +585,6 @@ def rows_xlsx(sheets: list[dict[str, Any]], header: bool = True) -> bytes:
     """An .xlsx of named sheets of rows: numbers stay numbers, '=...' is a formula, the first row
     is the bold, frozen header unless header is false."""
     names: list[str] = []
-    parts: dict[str, str] = {}
     for number, sheet in enumerate(sheets, start=1):
         raw_name = str(sheet.get("name") or f"Sheet{number}")
         name = re.sub(r"[\[\]:*?/\\]", " ", raw_name).strip()[:31] or f"Sheet{number}"
@@ -577,6 +593,12 @@ def rows_xlsx(sheets: list[dict[str, Any]], header: bool = True) -> bytes:
             name = f"{base[:28]} {suffix}"
             suffix += 1
         names.append(name)
+    # Before any sheet is written: a formula may use a later sheet.
+    results = plain_formula_results(
+        [(name, sheet["rows"]) for name, sheet in zip(names, sheets, strict=True)]
+    )
+    parts: dict[str, str] = {}
+    for number, (name, sheet) in enumerate(zip(names, sheets, strict=True), start=1):
         rows = sheet["rows"]
         widths: dict[int, int] = {}
         xml_rows = []
@@ -586,7 +608,8 @@ def rows_xlsx(sheets: list[dict[str, Any]], header: bool = True) -> bytes:
                 if value is None or value == "":
                     continue
                 style = ' s="1"' if header and row_index == 1 else ""
-                cells.append(_cell_xml(f"{column_name(index)}{row_index}", value, style))
+                result = results.get((name, row_index - 1, index))
+                cells.append(_cell_xml(f"{column_name(index)}{row_index}", value, style, result))
                 widths[index] = max(widths.get(index, 0), _width(value))
             xml_rows.append(f'<row r="{row_index}">{"".join(cells)}</row>')
         columns = "".join(
@@ -732,7 +755,8 @@ def set_xlsx_cells(data: bytes, sheet: str | None, values: list[tuple[str, Any]]
     """The workbook with the given cells of one sheet (the first when unnamed) set or cleared.
 
     A value is a number, true/false, text, text starting with = (a formula) or None (clear).
-    Formulas are recalculated when the workbook opens.
+    Formula results are stored where they can be worked out here; Excel recalculates every
+    formula when the workbook opens.
     """
     for reference, _ in values:
         if not _REFERENCE.match(reference):
@@ -762,12 +786,84 @@ def set_xlsx_cells(data: bytes, sheet: str | None, values: list[tuple[str, Any]]
     parts["xl/_rels/workbook.xml.rels"] = re.sub(
         r'<Relationship\b[^>]*Target="calcChain\.xml"[^>]*/>', "", relations
     ).encode("utf-8")
+    return _with_formula_results(_rezip(archive, parts))
+
+
+def _rezip(archive: zipfile.ZipFile, parts: dict[str, bytes]) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as output:
         for info in archive.infolist():
             if info.filename in parts:
                 output.writestr(info, parts[info.filename])
     return buffer.getvalue()
+
+
+def _with_formula_results(data: bytes) -> bytes:
+    """The workbook with the stored result of each formula brought up to date where it can be
+    worked out here, as create_xlsx stores them: a viewer that does not calculate (the iPhone's
+    Files preview, read_document) showed the formulas just written empty and the others with
+    results of the old cells. Excel still recalculates everything on opening (fullCalcOnLoad)."""
+    try:
+        results = workbook_formula_results(data)
+    except (ValueError, KeyError, IndexError, RecursionError, zipfile.BadZipFile):
+        # OfficeError is a ValueError. The workbook is written all the same.
+        return data
+    if not results:
+        return data
+    by_sheet: dict[str, dict[tuple[int, int], Any]] = {}
+    for (name, row, column), value in results.items():
+        by_sheet.setdefault(name, {})[(row, column)] = value
+    archive = zipfile.ZipFile(io.BytesIO(data))
+    parts = {name: archive.read(name) for name in archive.namelist()}
+    changed = False
+    for name, cells in by_sheet.items():
+        try:
+            path = _worksheet_path(parts, name)
+        except OfficeFormatError:
+            continue
+        if path not in parts:
+            continue
+        xml = parts[path].decode("utf-8")
+        updated = _store_results(xml, cells)
+        if updated != xml:
+            parts[path] = updated.encode("utf-8")
+            changed = True
+    return _rezip(archive, parts) if changed else data
+
+
+_STORED_RESULT = re.compile(r"<v>.*?</v>|<v\s*/>", re.S)
+_FORMULA_ELEMENT = re.compile(r"<f\b[^>]*/>|<f\b[^>]*>.*?</f>", re.S)
+
+
+def _store_results(xml: str, results: dict[tuple[int, int], Any]) -> str:
+    """Sheet XML with each formula cell's stored result (its <v> and type) set to the one given
+    for it; other cells as they are."""
+    data = _SHEET_DATA.search(xml)
+    if data is None:
+        return xml
+
+    def store(match: re.Match[str]) -> str:
+        cell = match.group(0)
+        end = cell.find(">")
+        opening = cell[: end + 1]
+        if opening.endswith("/>") or "<f" not in cell:
+            return cell
+        reference = re.search(r'\sr="([A-Z]{1,3})([1-9]\d*)"', opening)
+        if reference is None:
+            return cell
+        key = (int(reference.group(2)) - 1, column_index(reference.group(1)))
+        if key not in results:
+            return cell
+        kind, cached = cached_value(results[key])
+        body = _STORED_RESULT.sub("", cell[end + 1 : -len("</c>")])
+        element = _FORMULA_ELEMENT.search(body)
+        if not cached or element is None:
+            return cell
+        attributes = re.sub(r'\st="[^"]*"', "", opening[2:-1])
+        return f"<c{attributes}{kind}>{body[: element.end()]}{cached}{body[element.end() :]}</c>"
+
+    body = _CELL.sub(store, data.group(0))
+    return xml[: data.start()] + body + xml[data.end() :]
 
 
 def _full_calc(match: re.Match[str]) -> str:

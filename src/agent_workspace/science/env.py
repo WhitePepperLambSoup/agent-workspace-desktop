@@ -1,7 +1,11 @@
-"""Install and describe the scientific Python environment: uv (pinned, checked) installs a managed
-Python and NumPy, pandas, SciPy, Matplotlib, seaborn, statsmodels, scikit-learn and the figure
-helpers into the app's data folder. Nothing goes on PATH or into the system Python; removing the
-folder removes it all. Package and Python downloads use a mirror when the default is unreachable.
+"""Install and describe the scientific Python environment: uv installs a managed Python and NumPy,
+pandas, SciPy, Matplotlib, seaborn, statsmodels, scikit-learn and the figure helpers into the
+app's data folder. Nothing goes on PATH or into the system Python; removing the folder removes it
+all. Package and Python downloads use a mirror when the default is unreachable.
+
+uv is pinned and checked against a hash. The packages are the exact releases of locked.py, written
+to requirements.lock.txt and installed from it with --require-hashes (wheels only), so every
+install and repair gets the same files whichever index or mirror answers.
 """
 
 from __future__ import annotations
@@ -21,6 +25,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from agent_workspace.science.locked import REQUIREMENTS
 
 UV_VERSION = "0.13.0"
 UV_WHEEL = (
@@ -42,6 +48,7 @@ INDEXES = (
 PYTHON_MIRROR = "https://registry.npmmirror.com/-/binary/python-build-standalone/"
 PYTHON_RELEASES = "https://github.com/astral-sh/python-build-standalone/releases"
 PYTHON_VERSION = "3.12"
+# What the environment is for; locked.py pins these and everything they need.
 PACKAGES = (
     "numpy",
     "pandas",
@@ -297,7 +304,7 @@ def install(
     cancel: threading.Event | None = None,
     progress: Progress | None = None,
     opener: Opener = _open,
-    packages: tuple[str, ...] = PACKAGES,
+    requirements: str = REQUIREMENTS,
 ) -> dict[str, Any]:
     """Install (or repair) the environment; returns its status."""
     if not installable():
@@ -334,7 +341,26 @@ def install(
     if not place.python.is_file():
         steps.run("python", [uv, "venv", str(place.env), "--python", PYTHON_VERSION], env)
     tell("packages")
-    steps.run("packages", [uv, "pip", "install", "--python", str(place.python), *packages], env)
+    lock = place.root / "requirements.lock.txt"
+    lock.write_text(requirements, encoding="utf-8")
+    # Every file must match a listed hash and every package an exact version; wheels only, so
+    # nothing downloaded is built (run) on the way in.
+    steps.run(
+        "packages",
+        [
+            uv,
+            "pip",
+            "install",
+            "--python",
+            str(place.python),
+            "--require-hashes",
+            "--only-binary",
+            ":all:",
+            "-r",
+            str(lock),
+        ],
+        env,
+    )
     tell("helpers")
     install_helpers(place)
     tell("check")
@@ -351,8 +377,6 @@ def install(
         found = json.loads(output.strip().splitlines()[-1])
     except (ValueError, IndexError):
         raise EnvError("check", output[-2000:]) from None
-    lock = steps.run("packages", [uv, "pip", "freeze", "--python", str(place.python)], env)
-    (place.root / "requirements.lock.txt").write_text(lock, encoding="utf-8")
     state = {
         "installed": True,
         "python_version": found.get("python"),

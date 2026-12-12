@@ -26,6 +26,7 @@ from agent_workspace.storage.recovery import (
 )
 from agent_workspace.storage.sqlite import (
     CURRENT_SCHEMA_VERSION,
+    ConversationInUseError,
     FileCheckpointConflictError,
     SQLiteEventStore,
 )
@@ -39,6 +40,7 @@ __all__ = [
     "CURRENT_SCHEMA_VERSION",
     "AlreadyRunningError",
     "BackupValidationError",
+    "ConversationInUseError",
     "DatabaseValidation",
     "FileCheckpointConflictError",
     "ProcessWriteLock",

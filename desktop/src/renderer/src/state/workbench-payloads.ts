@@ -167,6 +167,15 @@ export function approvalsFromPayload(value: JsonValue | undefined): WorkbenchSta
 }
 
 /**
+ * Approvals once a conversation opens. Its snapshot speaks for that conversation and for what has
+ * none; those waiting in the others stay, for the control room and the sidebar.
+ */
+export function approvalsOnOpening(known: WorkbenchState['approvals'], sessionId: string, value?: JsonValue): WorkbenchState['approvals'] {
+  const others = Object.entries(known).filter(([, approval]) => approval.sessionId != null && approval.sessionId !== sessionId)
+  return { ...Object.fromEntries(others), ...approvalsFromPayload(value) }
+}
+
+/**
  * The sub-agents a snapshot says conversations wait on, over the ones this window already knew:
  * the snapshot's state wins, and what a sub-agent was doing is kept.
  */

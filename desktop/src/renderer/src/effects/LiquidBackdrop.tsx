@@ -164,6 +164,12 @@ const FALLBACK_COLORS: Record<ResolvedAppearance['palette'], readonly [string, s
   amethyst: ['#1a172c', '#593d72', '#315e6f'],
   cobalt: ['#101b31', '#2e4f87', '#2d706f'],
   garnet: ['#25161d', '#71313f', '#4b5667'],
+  forest: ['#0f1d14', '#285a38', '#6a5228'],
+  sakura: ['#22141c', '#6e3a58', '#3c4c7e'],
+  spring: ['#250f0c', '#7a2a1e', '#7a5a22'],
+  midautumn: ['#0e1228', '#2e3872', '#6e5a28'],
+  halloween: ['#1c1022', '#5a2c6a', '#7a3e14'],
+  christmas: ['#0d1c15', '#245a40', '#7a2228'],
 }
 
 const DESKTOP_GLOW_COLORS: Record<ResolvedAppearance['palette'], readonly [string, string]> = {
@@ -172,6 +178,12 @@ const DESKTOP_GLOW_COLORS: Record<ResolvedAppearance['palette'], readonly [strin
   amethyst: ['#d39bff', '#76e6e2'],
   cobalt: ['#73b7ff', '#70ecd5'],
   garnet: ['#ffabc6', '#8fdaec'],
+  forest: ['#86f0a8', '#ffd27a'],
+  sakura: ['#ffb3d1', '#a8d0ff'],
+  spring: ['#ff9f8a', '#ffd98a'],
+  midautumn: ['#ffe39a', '#a9b4ff'],
+  halloween: ['#ffb06a', '#c9a6ff'],
+  christmas: ['#ff9f9f', '#8fe6b4'],
 }
 
 function paintStaticGlass(
@@ -250,7 +262,7 @@ export function LiquidBackdrop({ appearance, createRenderer }: LiquidBackdropPro
     if (diagnostic) {
       const resize = (): void => {
         resizeStaticGlass(canvas)
-        paintStaticGlass(canvas, appearance.palette, appearance.intensity, appearance.effectiveTransparentDesktop)
+        paintStaticGlass(canvas, appearance.effectivePalette, appearance.intensity, appearance.effectiveTransparentDesktop)
       }
       const resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(resize)
       resizeObserver?.observe(canvas)
@@ -271,7 +283,7 @@ export function LiquidBackdrop({ appearance, createRenderer }: LiquidBackdropPro
             ? createRenderer(canvas)
             : createLiquidRenderer(
               canvas,
-              appearance.palette,
+              appearance.effectivePalette,
               renderedColorMode === 'light' && !appearance.effectiveTransparentDesktop
                 ? Math.min(1, appearance.intensity * 1.55)
                 : appearance.intensity,
@@ -325,7 +337,7 @@ export function LiquidBackdrop({ appearance, createRenderer }: LiquidBackdropPro
       canvas.removeEventListener('webglcontextrestored', onContextRestored)
       controller.dispose()
     }
-  }, [animateOptics, appearance.effectiveMode, appearance.effectiveRefraction, appearance.intensity, appearance.palette, appearance.effectiveTransparentDesktop, createRenderer, diagnostic, renderedColorMode])
+  }, [animateOptics, appearance.effectiveMode, appearance.effectiveRefraction, appearance.intensity, appearance.effectivePalette, appearance.effectiveTransparentDesktop, createRenderer, diagnostic, renderedColorMode])
 
   return (
     <canvas

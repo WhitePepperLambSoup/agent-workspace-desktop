@@ -31,7 +31,12 @@ from agent_workspace.tools.office_formats import (
     set_xlsx_cells,
     slides_pptx,
 )
-from agent_workspace.tools.paths import StrPath, WorkspacePaths, is_sensitive_workspace_path
+from agent_workspace.tools.paths import (
+    StrPath,
+    WorkspacePathError,
+    WorkspacePaths,
+    is_sensitive_workspace_path,
+)
 
 _MAX_CONTENT = 262144
 _MAX_ROWS = 50_000
@@ -84,8 +89,8 @@ class _OfficeFileTool:
             raise ToolArgumentError(
                 f"The file must use an allowed workspace path ending in {self._SUFFIX}"
             )
-        if not path.parent.is_dir():
-            raise ToolError("The parent folder must already exist")
+        if path.parent.exists() and not path.parent.is_dir():
+            raise ToolError(f"{self.paths.relative(path.parent)} is a file, not a folder")
         expected = expected_sha256(arguments)
         if self._EDITS and expected is None:
             raise ToolArgumentError(
@@ -96,6 +101,10 @@ class _OfficeFileTool:
 
     def _write(self, path: Path, expected: str | None, data: bytes) -> dict[str, Any]:
         _check_preimage(path, expected, None)
+        try:
+            folders = self.paths.make_parents(path)  # a new document's folders (as office_template)
+        except (WorkspacePathError, OSError) as error:
+            raise ToolError(f"cannot create the file's folder: {error}") from None
         descriptor, temporary_name = tempfile.mkstemp(
             prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
         )
@@ -110,11 +119,14 @@ class _OfficeFileTool:
         except BaseException:
             temporary.unlink(missing_ok=True)
             raise
-        return {
+        result: dict[str, Any] = {
             "path": self.paths.relative(path),
             "sha256": hashlib.sha256(data).hexdigest(),
             "bytes_written": len(data),
         }
+        if folders:
+            result["folders_created"] = folders
+        return result
 
     def _build(
         self, arguments: dict[str, Any], current: bytes | None
@@ -200,8 +212,8 @@ class CreateDocxTool(_OfficeFileTool):
         "**bold**, *italic*, `code`, [links](https://...), - and 1. lists (nested by indent), "
         "| tables |, > quotes, ``` code blocks, --- rules, \\newpage. title is an optional "
         "title line. Use expected_sha256=null for a new file; replacing one needs its observed "
-        "SHA-256. The parent folder must exist. To change some text of an existing document "
-        "and keep its formatting, use edit_docx instead.",
+        "SHA-256. Missing folders on the way are created. To change some text of an existing "
+        "document and keep its formatting, use edit_docx instead.",
         {
             "content": {"type": "string", "minLength": 1, "maxLength": _MAX_CONTENT},
             "title": {"type": "string", "maxLength": 1024},
@@ -287,8 +299,8 @@ class CreateXlsxTool(_OfficeFileTool):
         "of cells: numbers stay numbers, true/false, text, and text starting with = is a "
         "formula such as =SUM(B2:B9)). The first row is a bold, frozen header unless header is "
         "false. Use expected_sha256=null for a new file; replacing one needs its observed "
-        "SHA-256. The parent folder must exist. To fill in or change cells of an existing "
-        "workbook and keep the rest, use update_xlsx instead.",
+        "SHA-256. Missing folders on the way are created. To fill in or change cells of an "
+        "existing workbook and keep the rest, use update_xlsx instead.",
         {
             "sheets": {
                 "type": "array",
@@ -359,9 +371,9 @@ class UpdateXlsxTool(_OfficeFileTool):
         "Set or clear cells in one sheet of an existing Excel workbook and keep everything else "
         "(other sheets, styles, column widths): cells maps references such as B3 to a number, "
         "true/false, text, a formula starting with = or null to clear the cell. sheet is the "
-        "sheet's name (the first sheet when left out). Formulas are recalculated when the "
-        "workbook opens. Read the workbook first (read_document) and pass its SHA-256 as "
-        "expected_sha256.",
+        "sheet's name (the first sheet when left out). Formula results are worked out and "
+        "stored with the formulas, like create_xlsx's, and Excel recalculates them on opening. "
+        "Read the workbook first (read_document) and pass its SHA-256 as expected_sha256.",
         {
             "sheet": {"type": "string", "minLength": 1, "maxLength": 31},
             "cells": {

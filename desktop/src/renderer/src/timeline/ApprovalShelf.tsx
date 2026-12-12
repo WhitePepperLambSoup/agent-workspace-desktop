@@ -11,6 +11,34 @@ function toolLabelKey(toolName: string): MessageKey | null {
   return key in zhCN ? key as MessageKey : null
 }
 
+// A long variable value is shortened on the card only; the whole value is its tooltip.
+const VALUE_CHARS = 80
+
+function shortValue(value: string): string {
+  return value.length > VALUE_CHARS ? `${value.slice(0, VALUE_CHARS - 1)}…` : value
+}
+
+/** What an MCP server is started with, as its approval binds it; there is no secret to show. */
+function ExtensionVariables({ extension }: { extension: NonNullable<ApprovalItem['extension']> }) {
+  const { t } = useOptionalI18n()
+  const { env, envTotal, credentials, credentialTotal } = extension
+  const hidden = envTotal - env.length + credentialTotal - credentials.length
+  return (
+    <div className="approval-extension">
+      <small>{t('approval.extension.variables')}</small>
+      <ul>
+        {env.map((item) => (
+          <li key={`env:${item.name}`}><code>{item.name}</code> = <code title={item.value}>{shortValue(item.value)}</code></li>
+        ))}
+        {credentials.map((item) => (
+          <li key={`credential:${item.name}`}><code>{item.name}</code> = <em>{t('approval.extension.credential', { id: item.id })}</em></li>
+        ))}
+      </ul>
+      {hidden > 0 ? <small>{t('files.batch.more', { count: hidden })}</small> : null}
+    </div>
+  )
+}
+
 interface ApprovalShelfProps {
   approvals: readonly ApprovalItem[]
   resolve: (requestId: string, scope: 'once' | 'session' | null) => Promise<unknown>
@@ -56,6 +84,7 @@ export function ApprovalShelf({ approvals, resolve, trust }: ApprovalShelfProps)
               {approval.subagent ? <small className="approval-subagent">{t('approval.subagent', { title: approval.subagent })}</small> : null}
               <strong>{label}{labelKey ? <code className="approval-tool-id">{approval.title}</code> : null}</strong>
               <span title={approval.detail}>{approval.detail}</span>
+              {approval.note === 'instruction_file' ? <small className="approval-note">{t('approval.note.instructionFile')}</small> : null}
               {approval.plan?.length ? (
                 <details className="approval-plan">
                   <summary>{t('approval.planShow', { count: approval.planTotal ?? approval.plan.length })}</summary>
@@ -71,6 +100,7 @@ export function ApprovalShelf({ approvals, resolve, trust }: ApprovalShelfProps)
                   {(approval.planTotal ?? 0) > approval.plan.length ? <small>{t('files.batch.more', { count: (approval.planTotal ?? 0) - approval.plan.length })}</small> : null}
                 </details>
               ) : null}
+              {approval.extension ? <ExtensionVariables extension={approval.extension} /> : null}
             </div>
             <div className="approval-actions">
               <button type="button" disabled={disabled} onClick={() => void decide(approval.requestId, null)}>{t('approval.deny')}</button>

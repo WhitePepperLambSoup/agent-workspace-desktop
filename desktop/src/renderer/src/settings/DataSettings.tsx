@@ -21,6 +21,8 @@ export interface DataStatus {
   usage: { conversations: number; backups: number; other: number }
   backups: readonly DataBackup[]
   lastRestore: { ok: boolean; backup: string | null } | null
+  /** An update's migration ran without its backup (the disk was full or failed); said once. */
+  backupSkipped: boolean
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -37,7 +39,12 @@ export function dataStatusFrom(payload: unknown): DataStatus | null {
     usage: { conversations: number(payload.usage.conversations), backups: number(payload.usage.backups), other: number(payload.usage.other) },
     backups: payload.backups.filter(isRecord).map((item) => ({ name: String(item.name), createdAt: String(item.createdAt), bytes: number(item.bytes) })),
     lastRestore: isRecord(last) ? { ok: last.ok === true, backup: typeof last.backup === 'string' ? last.backup : null } : null,
+    backupSkipped: isRecord(payload.backupSkipped),
   }
+}
+
+function BackupSkippedNote({ status, t }: { status: DataStatus | null; t: I18nValue['t'] }) {
+  return status?.backupSkipped ? <p className="provider-status" role="status">{t('settings.data.backupSkipped')}</p> : null
 }
 
 export function formatBytes(bytes: number): string {
@@ -138,6 +145,7 @@ function DataSettingsView({ client, i18n, confirmRestore }: { client: DataClient
       {status?.lastRestore ? (
         <p className="provider-status" role="status">{t(status.lastRestore.ok ? 'settings.data.restored' : 'settings.data.restoreFailed')}</p>
       ) : null}
+      <BackupSkippedNote status={status} t={t} />
       <div className="provider-actions">
         <button type="button" className="provider-primary" disabled={busy !== null} aria-busy={busy === 'backup'} onClick={() => void backupNow()}>
           {busy === 'backup' ? <LoaderCircle className="provider-spinner" size={14} aria-hidden="true" /> : <Archive size={14} aria-hidden="true" />}
@@ -199,7 +207,8 @@ export function DatabaseRecovery({ client, children = null }: { client: DataClie
     return () => { active = false }
   }, [client])
 
-  if (status?.health !== 'damaged') return <>{children}</>
+  // Reading the status takes the once-only note of a skipped backup, so it is said here too.
+  if (status?.health !== 'damaged') return <><BackupSkippedNote status={status} t={t} />{children}</>
   const latest = status.backups[0]
   const act = (work: () => Promise<unknown>): void => {
     setBusy(true)

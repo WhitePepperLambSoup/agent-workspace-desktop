@@ -45,9 +45,7 @@ class ProviderProfile:
             raise ValueError("provider protocol is invalid")
         if not isinstance(self.model, str):
             raise ValueError("provider model must be a string")
-        expected_target = credential_target(
-            self.id, self.base_url, check_transport=check_transport
-        )
+        expected_target = credential_target(self.id, self.base_url, check_transport=check_transport)
         if self.credential_target != expected_target:
             raise ValueError("credential target does not match the provider endpoint")
 

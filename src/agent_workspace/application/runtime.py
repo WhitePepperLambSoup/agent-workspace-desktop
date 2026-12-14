@@ -433,9 +433,7 @@ def _load_prompt_assembler(workspace: Path) -> PromptAssembler | None:
     return PromptAssembler(sections, contexts)
 
 
-def _workspace_files_to_ask(
-    workspace: Path, autonomy: Autonomy
-) -> list[WorkspaceExtensionRequest]:
+def _workspace_files_to_ask(workspace: Path, autonomy: Autonomy) -> list[WorkspaceExtensionRequest]:
     # Scheduled tasks run unattended, so only where nobody has to be asked for each step; elsewhere
     # the file is left alone.
     return [

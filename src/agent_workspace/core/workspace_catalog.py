@@ -49,9 +49,7 @@ class WorkspaceCatalog:
                     raise
                 # Left beside it rather than overwritten, and the list starts again; otherwise
                 # nothing would ever be remembered again.
-                self.path.replace(
-                    self.path.with_name(f"{self.path.name}.bad-{int(self._clock())}")
-                )
+                self.path.replace(self.path.with_name(f"{self.path.name}.bad-{int(self._clock())}"))
 
     def _load(self) -> None:
         try:

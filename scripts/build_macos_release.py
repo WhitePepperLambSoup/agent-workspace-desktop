@@ -67,6 +67,16 @@ def _is_arm64_macho(path: Path) -> bool:
     return False
 
 
+def _listing(folder: Path) -> set[str]:
+    """The paths under folder, symbolic links included, relative to it; signing's own
+    _CodeSignature folders (which codesign adds to a framework) are left out."""
+    return {
+        path.relative_to(folder).as_posix()
+        for path in folder.rglob("*")
+        if "_CodeSignature" not in path.relative_to(folder).parts
+    }
+
+
 def _run(command: list[str], cwd: Path) -> None:
     subprocess.run(command, cwd=cwd, check=True)
 
@@ -132,9 +142,14 @@ def _check_app(app: Path, staged_sidecar: Path) -> None:
         raise RuntimeError("a framework in the packaged engine lost its symbolic links")
     if not _is_arm64_macho(contents / "MacOS" / PRODUCT_NAME):
         raise RuntimeError("macOS app executable is not built for arm64")
-    bundled = resources / "sidecar" / staged_sidecar.name
-    if _sha256(bundled) != _sha256(staged_sidecar):
-        raise RuntimeError("packaged engine does not match the freshly staged one")
+    # electron-builder signs every program in the app again, so the bytes differ from the staged
+    # engine; the same files must be there, and the engine must still be for arm64.
+    if not _is_arm64_macho(resources / "sidecar" / staged_sidecar.name):
+        raise RuntimeError("packaged engine is not an arm64 Mach-O executable")
+    if _listing(resources / "sidecar" / "_internal") != _listing(
+        staged_sidecar.parent / "_internal"
+    ):
+        raise RuntimeError("packaged engine runtime differs from the freshly staged one")
     if (resources / "sidecar" / "agent-workspace-ui-gateway.exe").exists():
         raise RuntimeError("macOS app contains the Windows engine")
     for path in app.rglob("*"):

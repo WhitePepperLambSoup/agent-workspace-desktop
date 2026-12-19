@@ -60,7 +60,10 @@ class _Instance(ctypes.Structure):
     ]
 
 
-_Completion = ctypes.WINFUNCTYPE(None, wintypes.DWORD, ctypes.c_void_p, ctypes.POINTER(_Instance))
+# WINFUNCTYPE exists on Windows only; elsewhere nothing is registered (_dnsapi returns None), and
+# the module must still import (the macOS build).
+_FUNCTYPE: Any = getattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE)
+_Completion = _FUNCTYPE(None, wintypes.DWORD, ctypes.c_void_p, ctypes.POINTER(_Instance))
 
 
 class _Request(ctypes.Structure):

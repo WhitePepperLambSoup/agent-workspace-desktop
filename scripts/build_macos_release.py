@@ -71,17 +71,41 @@ def _run(command: list[str], cwd: Path) -> None:
     subprocess.run(command, cwd=cwd, check=True)
 
 
+def _frameworks_keep_links(runtime: Path) -> bool:
+    """A framework in the runtime (Python.framework, from a python.org Python) still has the
+    symbolic links of its bundle; codesign refuses one whose links were copied as files."""
+    return all(
+        (framework / "Versions" / "Current").is_symlink()
+        for framework in runtime.glob("*.framework")
+    )
+
+
+def _restage_runtime(sidecar: Path) -> None:
+    """_freeze_sidecar copies the runtime with symbolic links resolved: copy it again with them."""
+    produced = PROJECT_ROOT / "build" / "electron-sidecar" / "dist" / sidecar.name / "_internal"
+    staged = sidecar.parent / "_internal"
+    if not produced.is_dir():
+        raise RuntimeError(f"PyInstaller output is missing: {produced}")
+    shutil.rmtree(staged)
+    shutil.copytree(produced, staged, symlinks=True)
+    if not _frameworks_keep_links(staged):
+        raise RuntimeError(f"a framework in the frozen engine lost its symbolic links: {staged}")
+
+
 def _stage_sidecar() -> Path:
     """Freeze the engine into desktop/build/sidecar-macos unless the staged one is current."""
     sidecar = SIDECAR_PATH
     source_digest = release._compute_sidecar_source_digest()
+    runtime = sidecar.parent / "_internal"
     fresh = (
         sidecar.is_file()
-        and (sidecar.parent / "_internal").is_dir()
+        and runtime.is_dir()
+        and _frameworks_keep_links(runtime)
         and release._read_sidecar_digest(sidecar) == source_digest
     )
     if not fresh or os.environ.get("AGENT_WORKSPACE_FREEZE_SIDECAR") == "1":
         release._freeze_sidecar(sidecar, source_digest)
+        _restage_runtime(sidecar)
     if not _is_arm64_macho(sidecar):
         raise RuntimeError(f"frozen engine is not an arm64 Mach-O executable: {sidecar}")
     if any(marker in sidecar.read_bytes() for marker in release._FORBIDDEN_SIDECAR_MARKERS):
@@ -104,6 +128,8 @@ def _check_app(app: Path, staged_sidecar: Path) -> None:
     missing = [str(path.relative_to(app)) for path in required if not path.is_file()]
     if missing or not (resources / "sidecar" / "_internal").is_dir():
         raise RuntimeError(f"macOS app is incomplete: {missing or ['sidecar/_internal']}")
+    if not _frameworks_keep_links(resources / "sidecar" / "_internal"):
+        raise RuntimeError("a framework in the packaged engine lost its symbolic links")
     if not _is_arm64_macho(contents / "MacOS" / PRODUCT_NAME):
         raise RuntimeError("macOS app executable is not built for arm64")
     bundled = resources / "sidecar" / staged_sidecar.name

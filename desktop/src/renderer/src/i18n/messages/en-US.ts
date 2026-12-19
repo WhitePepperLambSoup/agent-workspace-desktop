@@ -1251,6 +1251,7 @@ export const enUS = {
   'settings.about.update.loading': 'Reading update status…',
   'settings.about.update.unsupported.development': 'Updates are not checked in development mode.',
   'settings.about.update.unsupported.not-installed': 'The portable build cannot self-update. Use the installer build.',
+  'settings.about.update.unsupported.mac': 'The Mac version does not update itself. Download new versions from the Releases page.',
   'settings.about.update.unsupported.no-feed': 'No update feed configured.',
   'settings.about.update.idle': 'Ready to check for updates.',
   'settings.about.update.checking': 'Checking for updates…',

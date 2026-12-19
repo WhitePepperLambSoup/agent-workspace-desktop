@@ -42,6 +42,8 @@ interface SidecarOptions {
   executable: string
   args: string[]
   cwd: string
+  /** The engine's environment; the app's own when left out. */
+  env?: NodeJS.ProcessEnv
   spawnProcess?: () => SidecarProcess
   maxInflightRequests?: number
   maxQueuedBytes?: number
@@ -599,6 +601,7 @@ export class SidecarClient {
       this.options.spawnProcess?.() ??
       (spawn(this.options.executable, this.options.args, {
         cwd: this.options.cwd,
+        ...(this.options.env ? { env: this.options.env } : {}),
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
       }) as unknown as SidecarProcess)

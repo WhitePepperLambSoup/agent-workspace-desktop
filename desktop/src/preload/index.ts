@@ -132,6 +132,11 @@ const previewMethods: PreviewApi = {
 }
 const preview = Object.freeze(previewMethods)
 const interfaceArgument = process.argv.find((value) => value.startsWith('--agent-workspace-interface='))?.split('=')[1]
+// The page styles itself for the system it runs on (macOS draws its own window buttons):
+// <html data-platform="darwin">, set before the boot screen paints and again once parsed.
+const markPlatform = (): void => document.documentElement?.setAttribute('data-platform', process.platform)
+markPlatform()
+document.addEventListener('DOMContentLoaded', markPlatform, { once: true })
 
 const api: AgentWorkspaceApi = {
   desktop,

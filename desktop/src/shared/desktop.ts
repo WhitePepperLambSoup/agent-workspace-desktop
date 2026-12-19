@@ -12,7 +12,7 @@ export const appInfoSchema = z.object({
 export type AppInfo = z.infer<typeof appInfoSchema>
 
 export const updateStatusSchema = z.discriminatedUnion('state', [
-  z.object({ state: z.literal('unsupported'), reason: z.enum(['development', 'not-installed', 'no-feed']) }),
+  z.object({ state: z.literal('unsupported'), reason: z.enum(['development', 'not-installed', 'no-feed', 'mac']) }),
   z.object({ state: z.literal('idle') }),
   z.object({ state: z.literal('checking') }),
   z.object({ state: z.literal('available'), version: z.string() }),

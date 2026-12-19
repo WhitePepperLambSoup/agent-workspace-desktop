@@ -1249,6 +1249,7 @@ export const zhCN = {
   'settings.about.update.loading': '正在读取更新状态…',
   'settings.about.update.unsupported.development': '开发模式下不检查更新',
   'settings.about.update.unsupported.not-installed': '便携版不支持自动更新，请使用安装版',
+  'settings.about.update.unsupported.mac': 'Mac 版不会自动更新，新版本请到 Releases 页面下载',
   'settings.about.update.unsupported.no-feed': '尚未配置更新源',
   'settings.about.update.idle': '可以检查更新',
   'settings.about.update.checking': '正在检查更新…',

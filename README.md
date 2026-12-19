@@ -13,7 +13,8 @@ sub-agents and the teams can be seen at work.
 The Android app ([agent-workspace-android](https://github.com/WhitePepperLambSoup/agent-workspace-android))
 shares the same Python core; a phone running version 2.5.0 or later can connect to this computer.
 
-> Windows 10 and 11, x64. Releases are not code-signed yet. Questions and problems: [Help](docs/HELP.md).
+> Windows 10 and 11, x64; a preview for Macs with Apple silicon is built by CI
+> ([macOS](#macos-preview)). Releases are not code-signed yet. Questions and problems: [Help](docs/HELP.md).
 
 <p align="center">
   <img src="docs/screenshots/studio-building-en.png" width="820" alt="The studio: three conversations with expert teams at work, one floor each">
@@ -27,6 +28,14 @@ compare its SHA-256 with the one in the release notes. Windows SmartScreen warns
 installers: choose "More info", then "Run anyway". Installed copies look for a new version once a
 day, say so in the corner of the window, and download it only when you click (Settings → About &
 Updates turns the check off).
+
+### macOS (preview)
+
+The Mac version, for Apple silicon, is built by this repository's Build workflow (the
+`AgentWorkspace-macos-arm64-unsigned` artifact: a disk image, a zip and their SHA-256 sums) and is
+not in the releases yet. It is signed ad hoc, not with an Apple Developer ID, so macOS will not
+open it the first time: open System Settings → Privacy & Security and choose "Open Anyway", or run
+`xattr -dr com.apple.quarantine /Applications/AgentWorkspace.app`. It does not update itself.
 
 ## Features
 
@@ -336,6 +345,12 @@ The release folder holds `AgentWorkspace.exe`, the sidecar under `resources/side
 SBOM, `SHA256SUMS.txt` and a release manifest. Set `CSC_LINK` and `CSC_KEY_PASSWORD` before running
 electron-builder to sign the installer.
 
+On a Mac with Apple silicon, the macOS disk image and zip are built into `dist/macos-release/` with:
+
+```sh
+uv run --python 3.12.10 --group package python scripts/build_macos_release.py
+```
+
 The same core also works from the command line: `uv run agent-workspace --help`. Backups, session
 archives, logs, updates and signing are covered in [docs/OPERATIONS.md](docs/OPERATIONS.md).
 
@@ -367,7 +382,11 @@ The full trust boundary is in [SECURITY.md](SECURITY.md).
 
 ## Known limitations
 
-- Windows only; releases are not code-signed yet.
+- Releases are not code-signed yet.
+- On macOS (preview): no terminal tool or spoken replies (commands run with `run_process` in the
+  system shell); text recognition for scanned PDFs, Office through Microsoft Office and the firewall
+  prompt are Windows only; API keys are kept in a file only your user can read
+  (`~/.agent-workspace`), not in the Keychain; the app does not update itself.
 - The sandbox is a review boundary, not an operating-system security boundary.
 - Scanned PDFs need the Windows text recognition for their language (installed with the language
   in Windows settings).

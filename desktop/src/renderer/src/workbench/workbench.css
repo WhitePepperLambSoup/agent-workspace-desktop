@@ -52,6 +52,9 @@
 .window-controls button { display: grid; place-items: center; border: 0; background: transparent; cursor: pointer; }
 .window-controls button:hover { background: var(--accent-soft); }
 .window-controls button:last-child:hover { color: #fff; background: #c43a4f; }
+/* macOS: the system's traffic lights sit over the left of the bar (trafficLightPosition in main). */
+html[data-platform="darwin"] .workbench .window-controls { display: none; }
+html[data-platform="darwin"] .workbench .title-drag-region { padding-left: 78px; }
 
 .activity-rail {
   grid-column: 1;

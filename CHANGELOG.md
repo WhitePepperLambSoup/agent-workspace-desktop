@@ -6,6 +6,16 @@ All notable changes to the desktop app are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A macOS version for Apple silicon (preview), built by the Build workflow as a disk image and a
+  zip, signed ad hoc and not notarized. The window uses the system's title bar buttons, menu bar and
+  notifications; tools find Homebrew, MacTeX and other programs a terminal finds. No terminal tool
+  or spoken replies on macOS (commands run with `run_process` in the system shell), and it does not
+  update itself.
+- File checkpoints off Windows are sealed with AES-GCM under a key only the user can read, in place
+  of Windows data protection.
+
 ## [1.1.0] - 2026-12-13
 
 Mostly fixes, from a review of the whole program and the in-app self-check (the phone apps share

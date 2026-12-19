@@ -151,9 +151,22 @@ def _chart_defaults() -> dict[str, str]:
     return {"MATPLOTLIBRC": str(path)} if path.is_file() else {}
 
 
+# The shell modes run_process offers: PowerShell and CMD on Windows, the system shell elsewhere
+# (zsh on macOS, where it is the default login shell; /bin/sh otherwise).
+_SHELL_KINDS: tuple[str, ...] = ("powershell", "cmd") if os.name == "nt" else ("sh",)
+_SHELL_MODES_TEXT = (
+    "PowerShell and CMD are explicit shell modes."
+    if os.name == "nt"
+    else "sh runs a command in the system shell (zsh on macOS, /bin/sh elsewhere)."
+)
+
+
 def _resolve_system_shell(kind: str) -> Path:
+    if kind not in _SHELL_KINDS:
+        raise ToolError(f"{kind} execution is not available on this system")
     if os.name != "nt":
-        raise ToolError(f"{kind} execution is only available on Windows")
+        shell = "/bin/zsh" if sys.platform == "darwin" and Path("/bin/zsh").is_file() else "/bin/sh"
+        return _resolve_executable(shell)
     system_root = os.environ.get("SYSTEMROOT") or os.environ.get("WINDIR")
     if not system_root:
         raise ToolError("Windows system directory is unavailable")
@@ -298,6 +311,8 @@ def _run_command_sync(
                 "-Command",
                 command,
             ]
+        elif kind == "sh":
+            arguments = [str(resolved_executable), "-c", command]
         elif os.name == "nt":
             # cmd.exe does not read the backslash escapes a list argument would get ("C:\a b"
             # becoming \"C:\a b\"); with /s it drops only the outer pair of quotes, so the
@@ -433,13 +448,13 @@ class RunProcessTool:
         description=(
             "Run an audited local process in the workspace. Direct mode requires an absolute "
             "executable whose path and SHA-256 match a runtime listed by discover_executables. "
-            "PowerShell and CMD are explicit shell modes. Every invocation runs with a clean "
+            f"{_SHELL_MODES_TEXT} Every invocation runs with a clean "
             "environment."
         ),
         input_schema={
             "type": "object",
             "properties": {
-                "kind": {"type": "string", "enum": ["direct", "powershell", "cmd"]},
+                "kind": {"type": "string", "enum": ["direct", *_SHELL_KINDS]},
                 "executable": {"type": "string", "minLength": 1, "maxLength": 32767},
                 "expected_executable_sha256": {
                     "type": "string",
@@ -468,7 +483,7 @@ class RunProcessTool:
                     "not": {"required": ["command"]},
                 },
                 {
-                    "properties": {"kind": {"enum": ["powershell", "cmd"]}},
+                    "properties": {"kind": {"enum": list(_SHELL_KINDS)}},
                     "required": ["command"],
                     "not": {"required": ["executable"]},
                 },
@@ -509,7 +524,7 @@ class RunProcessTool:
                     "direct execution requires a runtime listed by discover_executables; "
                     "re-run discover_executables and use one of its paths"
                 )
-        elif kind in {"powershell", "cmd"}:
+        elif kind in _SHELL_KINDS:
             executable = _resolve_system_shell(kind)
             expected = _required_executable_sha256(executable)
         else:
@@ -527,7 +542,7 @@ class RunProcessTool:
         _context: ToolExecutionContext | None,
     ) -> str:
         kind = require_string(arguments, "kind")
-        if kind not in {"direct", "powershell", "cmd"}:
+        if kind != "direct" and kind not in _SHELL_KINDS:
             raise ToolArgumentError("'kind' is unsupported")
         if kind == "direct" or "expected_executable_sha256" not in arguments:
             arguments = self.prepare_for_approval(arguments)
@@ -582,13 +597,13 @@ class PreviewProcessTool:
         description=(
             "Preview a local process invocation without executing it. Direct mode requires "
             "an absolute executable whose path and SHA-256 match a runtime listed by "
-            "discover_executables. PowerShell and CMD are explicit shell modes. Returns the "
+            f"discover_executables. {_SHELL_MODES_TEXT} Returns the "
             "exact argv, cwd, and environment that run_process would use."
         ),
         input_schema={
             "type": "object",
             "properties": {
-                "kind": {"type": "string", "enum": ["direct", "powershell", "cmd"]},
+                "kind": {"type": "string", "enum": ["direct", *_SHELL_KINDS]},
                 "executable": {"type": "string", "minLength": 1, "maxLength": 32767},
                 "expected_executable_sha256": {
                     "type": "string",
@@ -611,7 +626,7 @@ class PreviewProcessTool:
                     "not": {"required": ["command"]},
                 },
                 {
-                    "properties": {"kind": {"enum": ["powershell", "cmd"]}},
+                    "properties": {"kind": {"enum": list(_SHELL_KINDS)}},
                     "required": ["command"],
                     "not": {"required": ["executable"]},
                 },
@@ -652,7 +667,7 @@ class PreviewProcessTool:
                     "direct execution requires a runtime listed by discover_executables; "
                     "re-run discover_executables and use one of its paths"
                 )
-        elif kind in {"powershell", "cmd"}:
+        elif kind in _SHELL_KINDS:
             executable = _resolve_system_shell(kind)
             expected = _required_executable_sha256(executable)
         else:
@@ -670,7 +685,7 @@ class PreviewProcessTool:
         _context: ToolExecutionContext | None,
     ) -> str:
         kind = require_string(arguments, "kind")
-        if kind not in {"direct", "powershell", "cmd"}:
+        if kind != "direct" and kind not in _SHELL_KINDS:
             raise ToolArgumentError("'kind' is unsupported")
         arguments = self.prepare_for_approval(arguments)
         raw_argv = arguments.get("argv", [])
@@ -702,7 +717,7 @@ class PreviewProcessTool:
                 "executable": executable,
                 "executable_sha256": expected_executable_sha256,
                 "argv": argv if kind == "direct" else None,
-                "command": command if kind in {"powershell", "cmd"} else None,
+                "command": command if kind in _SHELL_KINDS else None,
                 "command_sha256": (
                     hashlib.sha256(command.encode("utf-8")).hexdigest()
                     if command is not None

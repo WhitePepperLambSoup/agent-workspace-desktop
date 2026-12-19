@@ -136,6 +136,8 @@
 .boot-screen[data-leaving="true"] .boot-name,
 .boot-screen[data-leaving="true"] .boot-hint,
 .boot-screen[data-leaving="true"] .boot-controls { display: none; }
+/* macOS draws its own window buttons. */
+html[data-platform="darwin"] .boot-controls { display: none; }
 .boot-hint {
   position: absolute;
   top: calc(58% + 40px);

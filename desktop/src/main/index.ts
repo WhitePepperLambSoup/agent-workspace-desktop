@@ -106,12 +106,25 @@ crashReporter.start({ uploadToServer: false })
 process.on('uncaughtException', (error) => logger.error('Uncaught main-process exception', error))
 process.on('unhandledRejection', (reason) => logger.error('Unhandled main-process rejection', reason))
 
+const isMac = process.platform === 'darwin'
+
+/**
+ * An app opened from Finder or the Dock gets only /usr/bin:/bin:/usr/sbin:/sbin, so the agent
+ * would not find Homebrew's tools, uv, Node, MacTeX or LibreOffice that a terminal finds.
+ */
+function macToolPath(current: string | undefined): string {
+  const known = ['/opt/homebrew/bin', '/opt/homebrew/sbin', '/usr/local/bin', '/Library/TeX/texbin']
+  const parts = (current ?? '').split(':').filter(Boolean)
+  return [...known.filter((folder) => !parts.includes(folder)), ...parts].join(':')
+}
+
 function sidecarOptions(): ConstructorParameters<typeof SidecarClient>[0] {
   if (app.isPackaged) {
     return {
-      executable: join(process.resourcesPath, 'sidecar', 'agent-workspace-ui-gateway.exe'),
+      executable: join(process.resourcesPath, 'sidecar', process.platform === 'win32' ? 'agent-workspace-ui-gateway.exe' : 'agent-workspace-ui-gateway'),
       args: [],
       cwd: process.resourcesPath,
+      ...(isMac ? { env: { ...process.env, PATH: macToolPath(process.env.PATH) } } : {}),
     }
   }
   const workspaceRoot = resolve(app.getAppPath(), '..')
@@ -236,7 +249,8 @@ const quitCoordinator = new QuitCoordinator({
 })
 
 // A login item starts the app with this; the window stays hidden until it is opened from the tray.
-const startedInBackground = process.argv.includes('--background')
+// macOS passes no arguments to login items: it reports the start instead.
+const startedInBackground = process.argv.includes('--background') || (isMac && app.isPackaged && app.getLoginItemSettings().wasOpenedAtLogin)
 
 function showMainWindow(): void {
   const window = mainWindow
@@ -270,7 +284,11 @@ function createTray(actions: { show(): void; quit(): void }): TrayLike | null {
         { label: quitLabel, click: actions.quit },
       ]))
     },
-    notify: (title, content) => tray.displayBalloon({ title, content, iconType: 'info', noSound: true }),
+    // Balloons exist on Windows only; macOS shows a notification.
+    notify: (title, content) => {
+      if (process.platform === 'win32') tray.displayBalloon({ title, content, iconType: 'info', noSound: true })
+      else if (Notification.isSupported()) new Notification({ title, body: content, silent: true }).show()
+    },
     destroy: () => tray.destroy(),
   }
 }
@@ -311,7 +329,8 @@ async function askAboutClosing(activity: AppActivity, strings: ReturnType<Backgr
 function applyLoginItem(settings: BackgroundSettings): void {
   // Only an installed copy has an address worth starting at login.
   if (!app.isPackaged || isIsolatedTestInstance) return
-  app.setLoginItemSettings({ name: 'AgentWorkspace', openAtLogin: settings.openAtLogin, path: process.execPath, args: ['--background'] })
+  if (isMac) app.setLoginItemSettings({ openAtLogin: settings.openAtLogin })
+  else app.setLoginItemSettings({ name: 'AgentWorkspace', openAtLogin: settings.openAtLogin, path: process.execPath, args: ['--background'] })
 }
 
 const background = new BackgroundController({
@@ -407,17 +426,29 @@ function createWindow(): BrowserWindow {
     minWidth: MINIMUM_WINDOW_SIZE.width,
     minHeight: MINIMUM_WINDOW_SIZE.height,
     ...(!app.isPackaged && existsSync(developmentIcon) ? { icon: developmentIcon } : {}),
-    frame: false,
-    titleBarStyle: 'hidden',
-    // Native materials provide translucency; an opaque HWND lets Windows round
-    // its backdrop and content together without an uncropped square underneath.
-    transparent: !nativeRounding,
-    // The older-Windows region fallback needs the original frameless geometry,
-    // while Windows 11 keeps native resize borders and compositor rounding.
-    thickFrame: nativeRounding,
-    roundedCorners: true,
-    backgroundColor: '#00000000',
-    backgroundMaterial: 'acrylic',
+    ...(isMac
+      ? {
+          // The system's own window with its traffic lights over the page's top bar, which
+          // leaves room for them (workbench.css), and the system's translucent material.
+          titleBarStyle: 'hiddenInset' as const,
+          trafficLightPosition: { x: 14, y: 14 },
+          vibrancy: 'under-window' as const,
+          visualEffectState: 'followWindow' as const,
+          backgroundColor: '#00000000',
+        }
+      : {
+          frame: false,
+          titleBarStyle: 'hidden' as const,
+          // Native materials provide translucency; an opaque HWND lets Windows round
+          // its backdrop and content together without an uncropped square underneath.
+          transparent: !nativeRounding,
+          // The older-Windows region fallback needs the original frameless geometry,
+          // while Windows 11 keeps native resize borders and compositor rounding.
+          thickFrame: nativeRounding,
+          roundedCorners: true,
+          backgroundColor: '#00000000',
+          backgroundMaterial: 'acrylic' as const,
+        }),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       nodeIntegration: false,
@@ -775,6 +806,7 @@ function registerDesktopCapabilities(): void {
   const updates = new UpdateController({
     packaged: app.isPackaged,
     executableDirectory: dirname(app.getPath('exe')),
+    platform: process.platform,
     settingsPath: join(app.getPath('userData'), 'update-feed.json'),
     environmentFeed: process.env.AGENT_WORKSPACE_UPDATE_URL,
     defaultFeed: RELEASE_UPDATE_FEED,
@@ -992,7 +1024,9 @@ function registerDesktopCapabilities(): void {
 }
 
 async function startApplication(): Promise<void> {
-  Menu.setApplicationMenu(null)
+  // macOS takes copy, paste, undo and quit from the menu bar: without one, Cmd+C and Cmd+Q do
+  // nothing. The page handles its own shortcuts first. Windows keeps no menu.
+  Menu.setApplicationMenu(isMac ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]) : null)
   // Windows shows toast notifications only for an app with a registered identity.
   if (process.platform === 'win32') app.setAppUserModelId('local.agentworkspace.desktop')
   installContentSecurityPolicy()
@@ -1026,6 +1060,8 @@ if (!hasSingleInstanceLock) {
   app.quit()
 } else {
   app.on('second-instance', showMainWindow)
+  // Clicking the Dock icon brings back a window hidden to the menu bar.
+  app.on('activate', showMainWindow)
   app.whenReady().then(startApplication).catch((error: unknown) => {
     logger.error('Electron startup failed', error)
     app.quit()

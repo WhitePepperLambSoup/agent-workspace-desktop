@@ -6,7 +6,7 @@
 
 安卓版（[agent-workspace-android](https://github.com/WhitePepperLambSoup/agent-workspace-android)）与它共用同一套 Python 核心；装了 2.5.0 及以上版本的手机可以连接这台电脑。
 
-> 支持 Windows 10 和 11（x64）。安装包暂未做代码签名。使用中的问题见[帮助](docs/HELP.zh-CN.md)。
+> 支持 Windows 10 和 11（x64）；Apple 芯片 Mac 的预览版由 CI 构建（见 [macOS](#macos预览版)）。安装包暂未做代码签名。使用中的问题见[帮助](docs/HELP.zh-CN.md)。
 
 <p align="center">
   <img src="docs/screenshots/studio-building-zh.png" width="820" alt="工作室：三个对话的专家团同时工作，一个对话一层楼">
@@ -15,6 +15,10 @@
 ## 下载
 
 从[最新版本](https://github.com/WhitePepperLambSoup/agent-workspace-desktop/releases/latest)下载 `AgentWorkspace-Setup-<版本号>.exe`，并与版本说明里的 SHA-256 核对。未签名的安装包会被 Windows SmartScreen 拦下：点“更多信息”，再点“仍要运行”。安装后每天检查一次新版本，发现后在窗口右下角提示，点击才下载（可以在 设置 → 关于与更新 里关闭检查）。
+
+### macOS（预览版）
+
+Mac 版只支持 Apple 芯片，由本仓库的 Build 工作流构建（产物 `AgentWorkspace-macos-arm64-unsigned`，内含 dmg、zip 和 SHA-256 校验值），暂未放进正式版本。它只做了临时签名（ad hoc），没有 Apple 开发者证书，所以第一次打开会被 macOS 拦下：到 系统设置 → 隐私与安全性 里点“仍要打开”，或者运行 `xattr -dr com.apple.quarantine /Applications/AgentWorkspace.app`。Mac 版不会自动更新。
 
 ## 功能
 
@@ -196,6 +200,12 @@ node node_modules/electron-builder/cli.js --win nsis --x64 --prepackaged ../dist
 
 发布目录包含 `AgentWorkspace.exe`、`resources/sidecar/` 下的 sidecar、CycloneDX SBOM、`SHA256SUMS.txt` 和发布清单。运行 electron-builder 前设置 `CSC_LINK` 和 `CSC_KEY_PASSWORD` 即可为安装包签名。
 
+在 Apple 芯片的 Mac 上，用下面的命令把 macOS 的 dmg 和 zip 构建到 `dist/macos-release/`：
+
+```sh
+uv run --python 3.12.10 --group package python scripts/build_macos_release.py
+```
+
 同一套核心也可以在命令行使用：`uv run agent-workspace --help`。备份、对话归档、日志、更新和签名见 [docs/OPERATIONS.md](docs/OPERATIONS.md)。
 
 ## 目录结构
@@ -220,7 +230,8 @@ scripts/               发布构建与校验、架构检查
 
 ## 已知限制
 
-- 仅支持 Windows；安装包暂未签名。
+- 安装包暂未签名。
+- macOS 预览版：没有终端工具和语音朗读（命令通过 `run_process` 在系统 shell 里运行）；扫描件文字识别、调用 Microsoft Office 的功能和防火墙提示只在 Windows 上有；API Key 保存在只有当前用户能读的文件里（`~/.agent-workspace`），不在钥匙串；不会自动更新。
 - 沙箱是审阅边界，不是操作系统级的安全隔离。
 - 扫描版 PDF 需要 Windows 装有对应语言的文字识别（在 Windows 设置里添加该语言时安装）。
 - 智能体不会操作电脑上的其他应用。

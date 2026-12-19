@@ -17,6 +17,8 @@ export interface UpdaterEngine {
 export interface UpdateControllerOptions {
   packaged: boolean
   executableDirectory: string
+  /** process.platform. An unsigned Mac app cannot replace itself: new versions come from Releases. */
+  platform?: string
   settingsPath: string
   environmentFeed?: string
   /** Where releases are published; used when neither the environment nor Settings name one. */
@@ -166,6 +168,7 @@ export class UpdateController {
 
   private baseStatus(): UpdateStatus {
     if (!this.options.packaged) return { state: 'unsupported', reason: 'development' }
+    if (this.options.platform === 'darwin') return { state: 'unsupported', reason: 'mac' }
     // NSIS installs place their uninstaller next to the executable.
     if (!existsSync(join(this.options.executableDirectory, 'Uninstall AgentWorkspace.exe'))) {
       return { state: 'unsupported', reason: 'not-installed' }

@@ -12,7 +12,8 @@
     "package:installer": "electron-builder --win nsis --x64",
     "typecheck": "tsc --noEmit",
     "verify:sidecar": "node scripts/verify-sidecar.mjs",
-    "package:win": "npm run verify:sidecar && npm run build && electron-builder --win dir --x64"
+    "package:win": "npm run verify:sidecar && npm run build && electron-builder --win dir --x64",
+    "package:mac": "npm run verify:sidecar -- --mac && npm run build && electron-builder --mac dmg zip --arm64 --publish never"
   },
   "keywords": [],
   "author": "",
@@ -40,7 +41,73 @@
     "productName": "AgentWorkspace",
     "executableName": "AgentWorkspace",
     "win": {
-      "icon": "resources/icon.png"
+      "icon": "resources/icon.png",
+      "extraResources": [
+        {
+          "from": "build/sidecar/agent-workspace-ui-gateway.exe",
+          "to": "sidecar/agent-workspace-ui-gateway.exe"
+        },
+        {
+          "from": "build/sidecar/_internal",
+          "to": "sidecar/_internal"
+        }
+      ],
+      "extraFiles": [
+        {
+          "from": "../LICENSE",
+          "to": "LICENSE"
+        },
+        {
+          "from": "../THIRD_PARTY_NOTICES.md",
+          "to": "THIRD_PARTY_NOTICES.md"
+        }
+      ]
+    },
+    "mac": {
+      "icon": "resources/icon.png",
+      "category": "public.app-category.developer-tools",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "artifactName": "AgentWorkspace-${version}-mac-${arch}.${ext}",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Voice input turns what you say into text in the message box."
+      },
+      "extraResources": [
+        {
+          "from": "build/sidecar-macos/agent-workspace-ui-gateway",
+          "to": "sidecar/agent-workspace-ui-gateway"
+        },
+        {
+          "from": "build/sidecar-macos/_internal",
+          "to": "sidecar/_internal"
+        },
+        {
+          "from": "../LICENSE",
+          "to": "LICENSE"
+        },
+        {
+          "from": "../THIRD_PARTY_NOTICES.md",
+          "to": "THIRD_PARTY_NOTICES.md"
+        }
+      ]
+    },
+    "dmg": {
+      "artifactName": "AgentWorkspace-${version}-mac-${arch}.${ext}"
     },
     "files": [
       "out/**/*",
@@ -55,30 +122,12 @@
     ],
     "extraResources": [
       {
-        "from": "build/sidecar/agent-workspace-ui-gateway.exe",
-        "to": "sidecar/agent-workspace-ui-gateway.exe"
-      },
-      {
-        "from": "build/sidecar/_internal",
-        "to": "sidecar/_internal"
-      },
-      {
         "from": "skills",
         "to": "skills"
       },
       {
         "from": "resources/icon.png",
         "to": "icon.png"
-      }
-    ],
-    "extraFiles": [
-      {
-        "from": "../LICENSE",
-        "to": "LICENSE"
-      },
-      {
-        "from": "../THIRD_PARTY_NOTICES.md",
-        "to": "THIRD_PARTY_NOTICES.md"
       }
     ]
   },

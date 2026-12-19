@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import sys
 from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
@@ -137,8 +138,10 @@ class ToolRegistry:
             DownloadFileTool(paths),
             HttpRequestTool(),
             BrowserTool(paths),
-            RunTerminalTool(paths),
-            SpeakTool(),
+            # The terminal runs on Windows' ConPTY and speech on Windows' voices: on macOS the
+            # agent runs commands with run_process (kind "sh") and has no speech. The phone apps
+            # put their own versions in place of these (android_adapter).
+            *(() if sys.platform == "darwin" else (RunTerminalTool(paths), SpeakTool())),
             TranscribeTool(paths),
         ]
         if allow_host_process:

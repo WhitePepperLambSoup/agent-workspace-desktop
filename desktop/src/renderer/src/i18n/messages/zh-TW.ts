@@ -1251,6 +1251,7 @@ export const zhTW = {
   'settings.about.update.loading': '正在讀取更新狀態…',
   'settings.about.update.unsupported.development': '開發模式下不檢查更新',
   'settings.about.update.unsupported.not-installed': '便攜版不支援自動更新，請使用安裝版',
+  'settings.about.update.unsupported.mac': 'Mac 版不會自動更新，新版本請到 Releases 頁面下載',
   'settings.about.update.unsupported.no-feed': '尚未設定更新源',
   'settings.about.update.idle': '可以檢查更新',
   'settings.about.update.checking': '正在檢查更新…',

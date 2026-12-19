@@ -495,7 +495,7 @@ function TitleStrip({ onWindowAction, onCommand, onToggleInspector, inspectorOpe
         <button className="command-trigger" type="button" title={tx('Command palette')} aria-label={tx('Command palette')} onClick={(event) => onCommand(event.currentTarget)}>
           <Command size={14} />
           <span>{tx('Commands')}</span>
-          <kbd>Ctrl K</kbd>
+          <kbd>{document.documentElement.dataset.platform === 'darwin' ? '⌘ K' : 'Ctrl K'}</kbd>
         </button>
       </div>
       {showInspectorToggle ? (

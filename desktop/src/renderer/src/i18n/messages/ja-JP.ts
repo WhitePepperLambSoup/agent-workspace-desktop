@@ -1251,6 +1251,7 @@ export const jaJP = {
   'settings.about.update.loading': 'アップデートの状態を読み込み中…',
   'settings.about.update.unsupported.development': '開発モードではアップデートを確認しません。',
   'settings.about.update.unsupported.not-installed': 'ポータブル版は自動アップデートできません。インストーラー版を使用してください。',
+  'settings.about.update.unsupported.mac': 'Mac 版は自動アップデートしません。新しいバージョンは Releases ページからダウンロードしてください。',
   'settings.about.update.unsupported.no-feed': 'アップデートフィードが設定されていません。',
   'settings.about.update.idle': 'アップデートを確認できます。',
   'settings.about.update.checking': 'アップデートを確認中…',

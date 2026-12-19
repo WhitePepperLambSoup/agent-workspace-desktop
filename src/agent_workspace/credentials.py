@@ -310,11 +310,81 @@ def _credential_error(operation: str, error_code: int) -> OSError:
 
 
 def protect_current_user_data(data: bytes, *, entropy: bytes) -> bytes:
+    if sys.platform != "win32":
+        return _posix_protect(data, entropy=entropy)
     return _crypt_data(data, entropy=entropy, protect=True)
 
 
 def unprotect_current_user_data(data: bytes, *, entropy: bytes) -> bytes:
+    if sys.platform != "win32":
+        return _posix_unprotect(data, entropy=entropy)
     return _crypt_data(data, entropy=entropy, protect=False)
+
+
+# Off Windows there is no DPAPI. Data is sealed with AES-256-GCM under a random key kept in a
+# file only this user can read (0600) in the data directory, the entropy bound as associated data:
+# like DPAPI, other local accounts cannot open it, and a blob made for one file checkpoint does not
+# open as another. Not the macOS Keychain: an app signed ad hoc gets a new code identity with every
+# build, and the Keychain would ask the user to allow access again after each update.
+_POSIX_PROTECTED_PREFIX = b"awpp1"
+_POSIX_KEY_FILE = "data-protection.key"
+_posix_key_cache: dict[str, bytes] = {}
+
+
+def _posix_data_key() -> bytes:
+    import os as _os
+
+    path = default_data_dir() / _POSIX_KEY_FILE
+    cached = _posix_key_cache.get(str(path))
+    if cached is not None:
+        return cached
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        descriptor = _os.open(path, _os.O_WRONLY | _os.O_CREAT | _os.O_EXCL, 0o600)
+    except FileExistsError:
+        pass
+    else:
+        with _os.fdopen(descriptor, "wb") as stream:
+            stream.write(_os.urandom(32))
+            stream.flush()
+            _os.fsync(stream.fileno())
+    info = path.lstat()
+    if not path.is_file() or path.is_symlink() or info.st_size != 32:
+        raise OSError(f"data protection key is invalid: {path}")
+    if info.st_mode & 0o077:
+        _os.chmod(path, 0o600)
+    key = path.read_bytes()
+    if len(key) != 32:
+        raise OSError(f"data protection key is invalid: {path}")
+    _posix_key_cache[str(path)] = key
+    return key
+
+
+def _posix_protect(data: bytes, *, entropy: bytes) -> bytes:
+    import os as _os
+
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    if not entropy:
+        raise ValueError("data protection entropy may not be empty")
+    nonce = _os.urandom(12)
+    return _POSIX_PROTECTED_PREFIX + nonce + AESGCM(_posix_data_key()).encrypt(nonce, data, entropy)
+
+
+def _posix_unprotect(data: bytes, *, entropy: bytes) -> bytes:
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    if not entropy:
+        raise ValueError("data protection entropy may not be empty")
+    prefix = len(_POSIX_PROTECTED_PREFIX)
+    if not data.startswith(_POSIX_PROTECTED_PREFIX) or len(data) < prefix + 12 + 16:
+        raise OSError("protected data has an unknown format")
+    nonce = data[prefix : prefix + 12]
+    try:
+        return AESGCM(_posix_data_key()).decrypt(nonce, data[prefix + 12 :], entropy)
+    except InvalidTag:
+        raise OSError("protected data cannot be opened by this user") from None
 
 
 def _crypt_data(data: bytes, *, entropy: bytes, protect: bool) -> bytes:

@@ -1,8 +1,13 @@
 import { statSync } from 'node:fs'
 import { resolve } from 'node:path'
 
-const SIDECAR_STAGING_PATH = 'build/sidecar/agent-workspace-ui-gateway.exe'
-const SIDECAR_RUNTIME_PATH = 'build/sidecar/_internal'
+// The frozen engine is staged per system: build/sidecar for Windows, build/sidecar-macos for macOS
+// (`node scripts/verify-sidecar.mjs --mac`).
+const mac = process.argv.includes('--mac')
+const SIDECAR_STAGING_PATH = mac
+  ? 'build/sidecar-macos/agent-workspace-ui-gateway'
+  : 'build/sidecar/agent-workspace-ui-gateway.exe'
+const SIDECAR_RUNTIME_PATH = mac ? 'build/sidecar-macos/_internal' : 'build/sidecar/_internal'
 const sidecar = resolve(process.cwd(), SIDECAR_STAGING_PATH)
 const runtime = resolve(process.cwd(), SIDECAR_RUNTIME_PATH)
 
